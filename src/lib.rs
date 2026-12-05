@@ -21,6 +21,11 @@ extern "C" {
         ctx: *mut c_void,
         work: extern "C" fn(*mut c_void),
     );
+    fn dispatch_async_f(
+        queue: *const c_void,
+        ctx: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
 }
 
 #[ctor]
@@ -31,9 +36,10 @@ fn entry() {
         dispatch_after_f(when, &_dispatch_main_q, std::ptr::null_mut(), ui::install_menu);
 
         std::thread::spawn(|| {
-            for _ in 0..60 {
+            for _ in 0..120 {
                 let installed = engine::PureRustEngine::init_and_hook();
                 if installed > 0 {
+                    dispatch_async_f(&_dispatch_main_q, std::ptr::null_mut(), ui::refresh_status_on_main);
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(500));

@@ -173,6 +173,25 @@ extern "C" fn act_toggle_menu(_this: &Object, _cmd: Sel, _sender: *mut Object) {
     }
 }
 
+extern "C" fn rvc_supported_orientations(_this: &Object, _cmd: Sel) -> usize {
+    // UIInterfaceOrientationMaskLandscape = LandscapeLeft (1<<4) | LandscapeRight (1<<3) = 24
+    24usize
+}
+
+extern "C" fn rvc_should_autorotate(_this: &Object, _cmd: Sel) -> BOOL {
+    YES
+}
+
+extern "C" fn rvc_prefers_status_bar_hidden(_this: &Object, _cmd: Sel) -> BOOL {
+    YES
+}
+
+pub extern "C" fn refresh_status_on_main(_ctx: *mut c_void) {
+    unsafe {
+        refresh_status_label();
+    }
+}
+
 extern "C" fn act_drag_view(_this: &Object, _cmd: Sel, pan: *mut Object) {
     unsafe {
         if pan.is_null() {
@@ -182,8 +201,14 @@ extern "C" fn act_drag_view(_this: &Object, _cmd: Sel, pan: *mut Object) {
         let parent: *mut Object = msg_send![target, superview];
         let trans: CGPoint = msg_send![pan, translationInView: parent];
         let mut center: CGPoint = msg_send![target, center];
-        center.x += trans.x;
-        center.y += trans.y;
+        let p_bounds: CGRect = msg_send![parent, bounds];
+        let t_bounds: CGRect = msg_send![target, bounds];
+        let hw = t_bounds.size.width * 0.5 + 4.0;
+        let hh = t_bounds.size.height * 0.5 + 4.0;
+        let max_x = (p_bounds.size.width - hw).max(hw);
+        let max_y = (p_bounds.size.height - hh).max(hh);
+        center.x = (center.x + trans.x).clamp(hw, max_x);
+        center.y = (center.y + trans.y).clamp(hh, max_y);
         let _: () = msg_send![target, setCenter: center];
         let _: () = msg_send![pan, setTranslation: CGPoint { x: 0.0, y: 0.0 } inView: parent];
     }
@@ -326,6 +351,22 @@ extern "C" fn act_slider_commit(_this: &Object, _cmd: Sel, sender: *mut Object) 
 
 unsafe fn register_classes() {
     REGISTER_ONCE.call_once(|| {
+        let mut rvc_decl =
+            ClassDecl::new("AWSMetricsRootViewController", class!(UIViewController)).unwrap();
+        rvc_decl.add_method(
+            sel!(supportedInterfaceOrientations),
+            rvc_supported_orientations as extern "C" fn(&Object, Sel) -> usize,
+        );
+        rvc_decl.add_method(
+            sel!(shouldAutorotate),
+            rvc_should_autorotate as extern "C" fn(&Object, Sel) -> BOOL,
+        );
+        rvc_decl.add_method(
+            sel!(prefersStatusBarHidden),
+            rvc_prefers_status_bar_hidden as extern "C" fn(&Object, Sel) -> BOOL,
+        );
+        rvc_decl.register();
+
         let mut wdecl =
             ClassDecl::new("AWSMetricsOverlayWindow", class!(UIWindow)).unwrap();
         wdecl.add_method(
@@ -500,7 +541,8 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![win, setWindowLevel: 2000.0f64];
         let clear: *mut Object = msg_send![class!(UIColor), clearColor];
         let _: () = msg_send![win, setBackgroundColor: clear];
-        let rvc: *mut Object = msg_send![class!(UIViewController), new];
+        let rvc_cls = Class::get("AWSMetricsRootViewController").unwrap();
+        let rvc: *mut Object = msg_send![rvc_cls, new];
         let _: () = msg_send![win, setRootViewController: rvc];
         let root_view: *mut Object = msg_send![rvc, view];
         let _: () = msg_send![root_view, setBackgroundColor: clear];
@@ -547,14 +589,17 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![root_view, addSubview: aim_b];
         AIM_BUBBLE_BTN = aim_b;
 
-        // Bảng Menu Dark-Gold Card UI
-        let px = ((bounds.size.width - 336.0) * 0.5).max(16.0);
-        let py = ((bounds.size.height - 392.0) * 0.5).max(24.0);
+        // Bảng Menu Dark-Gold Card UI (cố định trong vùng màn hình ngang)
+        let land_w = bounds.size.width.max(bounds.size.height);
+        let land_h = bounds.size.width.min(bounds.size.height);
+        let px = ((land_w - 336.0) * 0.5).max(16.0);
+        let py = ((land_h - 360.0) * 0.5).max(12.0);
+        let panel_h = (land_h - 24.0).clamp(280.0, 392.0);
         let panel_rect = CGRect {
             origin: CGPoint { x: px, y: py },
             size: CGSize {
                 width: 336.0,
-                height: 392.0,
+                height: panel_h,
             },
         };
         let panel: *mut Object = msg_send![class!(UIView), alloc];
@@ -643,7 +688,7 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
             TAB_BTNS[i] = tb;
 
             let page: *mut Object = msg_send![class!(UIScrollView), alloc];
-            let page: *mut Object = msg_send![page, initWithFrame: CGRect { origin: CGPoint { x: 8.0, y: 88.0 }, size: CGSize { width: 320.0, height: 294.0 } }];
+            let page: *mut Object = msg_send![page, initWithFrame: CGRect { origin: CGPoint { x: 8.0, y: 88.0 }, size: CGSize { width: 320.0, height: panel_h - 96.0 } }];
             let _: () = msg_send![page, setContentSize: CGSize { width: 320.0, height: 310.0 }];
             let _: () = msg_send![page, setShowsVerticalScrollIndicator: NO];
             let _: () = msg_send![page, setHidden: if i == 0 { NO } else { YES }];

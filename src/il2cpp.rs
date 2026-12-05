@@ -25,11 +25,19 @@ pub struct Il2CppApi {
 
 impl Il2CppApi {
     pub unsafe fn load() -> Option<Self> {
-        let fw_path = crate::obf!("Frameworks/UnityFramework.framework/UnityFramework");
+        let fw_path = crate::obf!("@rpath/UnityFramework.framework/UnityFramework");
         let c_path = CString::new(fw_path).ok()?;
-        let handle = dlopen(c_path.as_ptr(), 1 /* RTLD_LAZY */);
+        let mut handle = dlopen(c_path.as_ptr(), 1 /* RTLD_LAZY */);
         if handle.is_null() {
-            return None;
+            // Darwin RTLD_DEFAULT = (void*)-2
+            handle = (-2isize) as *mut c_void;
+        }
+        let test_sym = CString::new(crate::obf!("il2cpp_domain_get")).ok()?;
+        if dlsym(handle, test_sym.as_ptr()).is_null() {
+            handle = (-2isize) as *mut c_void;
+            if dlsym(handle, test_sym.as_ptr()).is_null() {
+                return None;
+            }
         }
         macro_rules! resolve {
             ($sym:expr) => {{

@@ -67,6 +67,11 @@ pub unsafe fn load_bool(key: &str) -> bool {
     b != 0
 }
 
+pub unsafe fn load_float(key: &str) -> f32 {
+    let ud: *mut Object = msg_send![class!(NSUserDefaults), standardUserDefaults];
+    msg_send![ud, floatForKey: nsstr(key)]
+}
+
 pub unsafe fn load_all_from_defaults() {
     HIDE_HACK.store(load_bool("HideHacker"), Ordering::Relaxed);
     HACK_MAP.store(load_bool("HackMap"), Ordering::Relaxed);
@@ -84,4 +89,6 @@ pub unsafe fn load_all_from_defaults() {
     ELANDOR_PREDICT.store(load_bool("MER438.elandor.predict"), Ordering::Relaxed);
     ELANDOR_CIRCLE.store(load_bool("MER438.elandor.circle"), Ordering::Relaxed);
     MUSIC_ENABLED.store(load_bool("Music.function.music"), Ordering::Relaxed);
+    f32_store(&CAMERA_HEIGHT_BITS, load_float("CameraHeight").clamp(0.0, 20.0));
+    f32_store(&DO_LECH_AIM_BITS, load_float("DoLechAim").clamp(0.0, 100.0));
 }

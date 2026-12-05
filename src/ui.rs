@@ -189,6 +189,18 @@ extern "C" fn act_slider_changed(_this: &Object, _cmd: Sel, sender: *mut Object)
         let tag: isize = msg_send![sender, tag];
         let val: f32 = msg_send![sender, value];
         match tag {
+            401 => f32_store(&CAMERA_HEIGHT_BITS, val),
+            402 => f32_store(&DO_LECH_AIM_BITS, val),
+            _ => {}
+        }
+    }
+}
+
+extern "C" fn act_slider_commit(_this: &Object, _cmd: Sel, sender: *mut Object) {
+    unsafe {
+        let tag: isize = msg_send![sender, tag];
+        let val: f32 = msg_send![sender, value];
+        match tag {
             401 => { f32_store(&CAMERA_HEIGHT_BITS, val); save_float("CameraHeight", val); }
             402 => { f32_store(&DO_LECH_AIM_BITS, val); save_float("DoLechAim", val); }
             _ => {}
@@ -207,6 +219,7 @@ unsafe fn get_handler() -> *mut Object {
         decl.add_method(sel!(cycleRank:), act_cycle_rank as extern "C" fn(&Object, Sel, *mut Object));
         decl.add_method(sel!(toggleSwitch:), act_toggle_switch as extern "C" fn(&Object, Sel, *mut Object));
         decl.add_method(sel!(sliderChanged:), act_slider_changed as extern "C" fn(&Object, Sel, *mut Object));
+        decl.add_method(sel!(sliderCommit:), act_slider_commit as extern "C" fn(&Object, Sel, *mut Object));
         decl.register();
     });
     let cls = Class::get("AWSMetricsLayoutCoordinator").unwrap();
@@ -246,16 +259,42 @@ unsafe fn make_slider_row(page: *mut Object, y: f64, tag: isize, title: &str, mi
     let _: () = msg_send![sld, setTag: tag];
     let _: () = msg_send![sld, setMinimumValue: min];
     let _: () = msg_send![sld, setMaximumValue: max];
+    let init_val = match tag {
+        401 => f32_load(&CAMERA_HEIGHT_BITS),
+        402 => f32_load(&DO_LECH_AIM_BITS),
+        _ => min,
+    };
+    let _: () = msg_send![sld, setValue: init_val animated: NO];
     let _: () = msg_send![sld, setMinimumTrackTintColor: rgba(0.92, 0.70, 0.03, 1.0)];
     let _: () = msg_send![sld, addTarget: handler action: sel!(sliderChanged:) forControlEvents: 4096usize];
+    let _: () = msg_send![sld, addTarget: handler action: sel!(sliderCommit:) forControlEvents: 64usize | 128usize | 256usize];
     let _: () = msg_send![page, addSubview: sld];
 }
 
+extern "C" {
+    static _dispatch_main_q: c_void;
+    fn dispatch_time(when: u64, delta: i64) -> u64;
+    fn dispatch_after_f(
+        when: u64,
+        queue: *const c_void,
+        ctx: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+}
+
+static RETRY_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub extern "C" fn install_menu(_ctx: *mut c_void) {
     unsafe {
-        load_all_from_defaults();
         let win = find_key_window();
-        if win.is_null() { return; }
+        if win.is_null() {
+            if RETRY_COUNT.fetch_add(1, Ordering::Relaxed) < 20 {
+                let when = dispatch_time(0, 500_000_000);
+                dispatch_after_f(when, &_dispatch_main_q, std::ptr::null_mut(), install_menu);
+            }
+            return;
+        }
+        load_all_from_defaults();
         let handler = get_handler();
 
         // Nút nổi chính
@@ -266,6 +305,7 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![bubble, setTitleColor: rgba(0.05, 0.04, 0.03, 1.0) forState: 0usize];
         let b_layer: *mut Object = msg_send![bubble, layer];
         let _: () = msg_send![b_layer, setCornerRadius: 23.0f64];
+        let _: () = msg_send![b_layer, setDrawsAsynchronously: YES];
         let _: () = msg_send![bubble, addTarget: handler action: sel!(toggleMenu:) forControlEvents: 64usize];
         let pan1: *mut Object = msg_send![class!(UIPanGestureRecognizer), alloc];
         let pan1: *mut Object = msg_send![pan1, initWithTarget: handler action: sel!(dragView:)];
@@ -288,21 +328,20 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![win, addSubview: aim_b];
         AIM_BUBBLE_BTN = aim_b;
 
-        // Khung kính mờ Liquid Glass
+        // Khung nền tối bán trong suốt tối ưu GPU (không dùng UIVisualEffectView để tránh lag game Metal)
         let panel_rect = CGRect { origin: CGPoint { x: 82.0, y: 70.0 }, size: CGSize { width: 320.0, height: 312.0 } };
         let panel: *mut Object = msg_send![class!(UIView), alloc];
         let panel: *mut Object = msg_send![panel, initWithFrame: panel_rect];
-        let _: () = msg_send![panel, setBackgroundColor: rgba(0.06, 0.06, 0.08, 0.78)];
+        let _: () = msg_send![panel, setBackgroundColor: rgba(0.05, 0.05, 0.08, 0.88)];
         let p_layer: *mut Object = msg_send![panel, layer];
         let _: () = msg_send![p_layer, setCornerRadius: 18.0f64];
+        let _: () = msg_send![p_layer, setBorderWidth: 1.0f64];
+        let border_col: *mut Object = rgba(0.92, 0.70, 0.03, 0.45);
+        let cg_col: *mut c_void = msg_send![border_col, CGColor];
+        let _: () = msg_send![p_layer, setBorderColor: cg_col];
+        let _: () = msg_send![p_layer, setDrawsAsynchronously: YES];
         let _: () = msg_send![p_layer, setMasksToBounds: YES];
         let _: () = msg_send![panel, setHidden: YES];
-
-        let blur_eff: *mut Object = msg_send![class!(UIBlurEffect), effectWithStyle: 2isize]; // Dark blur
-        let blur_v: *mut Object = msg_send![class!(UIVisualEffectView), alloc];
-        let blur_v: *mut Object = msg_send![blur_v, initWithEffect: blur_eff];
-        let _: () = msg_send![blur_v, setFrame: CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: panel_rect.size }];
-        let _: () = msg_send![panel, addSubview: blur_v];
 
         let pan3: *mut Object = msg_send![class!(UIPanGestureRecognizer), alloc];
         let pan3: *mut Object = msg_send![pan3, initWithTarget: handler action: sel!(dragView:)];

@@ -56,7 +56,7 @@ extern "C" fn hook_camera_get_zoom(this: *mut c_void, method: *const c_void) -> 
     };
     let cam = f32_load(&CAMERA_HEIGHT_BITS);
     if cam > 0.01 {
-        base_zoom * (1.0 + (cam / 100.0).clamp(0.0, 1.5))
+        base_zoom * (1.0 + (cam / 20.0).clamp(0.0, 1.5))
     } else {
         base_zoom
     }

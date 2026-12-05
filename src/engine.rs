@@ -179,8 +179,8 @@ impl PureRustEngine {
 
         let mut try_hook = |cls: &str, method: &str, args: i32, hook_fn: usize, orig: &AtomicUsize| {
             attempted += 1;
-            if let Some(mi) = api.find_method_multi_ns(&ns_refs, cls, method, args) {
-                if install_il2cpp_hook(mi, hook_fn, orig) {
+            if let Some((klass, mi)) = api.find_method_multi_ns(&ns_refs, cls, method, args) {
+                if install_il2cpp_hook(klass, mi, hook_fn, orig) {
                     installed += 1;
                 }
             }

@@ -113,7 +113,7 @@ impl Il2CppApi {
         cls_name: &str,
         method: &str,
         arg_count: i32,
-    ) -> Option<*mut c_void> {
+    ) -> Option<(*mut c_void, *mut c_void)> {
         let domain = (self.domain_get)();
         if domain.is_null() {
             return None;
@@ -134,12 +134,12 @@ impl Il2CppApi {
                 if !klass.is_null() {
                     let mi = (self.class_get_method_from_name)(klass, c_m.as_ptr(), arg_count);
                     if !mi.is_null() {
-                        return Some(mi);
+                        return Some((klass, mi));
                     }
                     if arg_count >= 0 {
                         let mi_any = (self.class_get_method_from_name)(klass, c_m.as_ptr(), -1);
                         if !mi_any.is_null() {
-                            return Some(mi_any);
+                            return Some((klass, mi_any));
                         }
                     }
                 }

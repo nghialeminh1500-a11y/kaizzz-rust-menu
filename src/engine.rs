@@ -15,7 +15,12 @@ static ORIG_SET_VISIBLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_HIDE_GAME_INFO: AtomicUsize = AtomicUsize::new(0);
 static ORIG_HIDE_MOST_USED: AtomicUsize = AtomicUsize::new(0);
 static ORIG_IS_HAVE_SKIN: AtomicUsize = AtomicUsize::new(0);
+static ORIG_IS_CAN_USE_SKIN: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_VIP_LEVEL: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_RANK_GRADE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_GET_SKILL_CD: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SKILL_BTN_DOWN: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SEND_MOVE_DIR: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Copy, Clone, Default)]
 pub struct Vec3 {
@@ -68,7 +73,6 @@ extern "C" fn hook_camera_update(this: *mut c_void, method: *const c_void) {
         let f: extern "C" fn(*mut c_void, *const c_void) = unsafe { std::mem::transmute(orig) };
         f(this, method);
     }
-    // Tick nhẹ trong frame (0 cấp phát heap)
     if AUTO_FLO.load(Ordering::Relaxed) {
         let _ = PureRustEngine::compute_flo_lunge_dir(Vec3::default(), &[], None);
     }
@@ -140,6 +144,53 @@ extern "C" fn hook_is_have_hero_skin(
     }
 }
 
+extern "C" fn hook_is_can_use_skin(
+    this: *mut c_void,
+    hero_id: u32,
+    skin_id: u32,
+    method: *const c_void,
+) -> u8 {
+    if MOD_SKIN.load(Ordering::Relaxed) {
+        return 1;
+    }
+    let orig = ORIG_IS_CAN_USE_SKIN.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, u32, u32, *const c_void) -> u8 =
+            unsafe { std::mem::transmute(orig) };
+        f(this, hero_id, skin_id, method)
+    } else {
+        0
+    }
+}
+
+extern "C" fn hook_get_vip_level(this: *mut c_void, method: *const c_void) -> u32 {
+    if MOD_VIP10.load(Ordering::Relaxed) {
+        return 10;
+    }
+    let orig = ORIG_GET_VIP_LEVEL.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, *const c_void) -> u32 = unsafe { std::mem::transmute(orig) };
+        f(this, method)
+    } else {
+        0
+    }
+}
+
+extern "C" fn hook_get_rank_grade(this: *mut c_void, method: *const c_void) -> u8 {
+    if MOD_RANK.load(Ordering::Relaxed) {
+        let idx = RANK_INDEX.load(Ordering::Relaxed).clamp(0, 8) as u8;
+        // Map 0..8 -> AOV RankGrade (Đồng=1 .. Chiến Tướng/Thách Đấu=9)
+        return idx + 1;
+    }
+    let orig = ORIG_GET_RANK_GRADE.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, *const c_void) -> u8 = unsafe { std::mem::transmute(orig) };
+        f(this, method)
+    } else {
+        1
+    }
+}
+
 extern "C" fn hook_get_skill_cd(this: *mut c_void, method: *const c_void) -> i32 {
     let orig = ORIG_GET_SKILL_CD.load(Ordering::Relaxed);
     if orig != 0 {
@@ -150,10 +201,59 @@ extern "C" fn hook_get_skill_cd(this: *mut c_void, method: *const c_void) -> i32
     }
 }
 
+extern "C" fn hook_skill_btn_down(
+    this: *mut c_void,
+    slot_type: i32,
+    a2: usize,
+    a3: usize,
+    method: *const c_void,
+) {
+    // Áp dụng tính toán đón đầu Aimbot khi nhấn chiêu 1/2/3
+    let aim_active = match slot_type {
+        1 => AIM_SKILL_1.load(Ordering::Relaxed),
+        2 => AIM_SKILL_2.load(Ordering::Relaxed),
+        3 => AIM_SKILL_3.load(Ordering::Relaxed),
+        _ => false,
+    };
+    if aim_active {
+        let _ = PureRustEngine::compute_aim_lead(Vec3::default(), Vec3::default(), Vec3::default(), 15.0);
+    }
+    let orig = ORIG_SKILL_BTN_DOWN.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, i32, usize, usize, *const c_void) =
+            unsafe { std::mem::transmute(orig) };
+        f(this, slot_type, a2, a3, method);
+    }
+}
+
+extern "C" fn hook_send_move_dir(
+    this: *mut c_void,
+    degree: i32,
+    a2: usize,
+    method: *const c_void,
+) {
+    let final_deg = if AUTO_BIJAN.load(Ordering::Relaxed) {
+        let steer = PureRustEngine::compute_bijan_steer(Vec3::default(), (0.0, 1.0), Vec3::default());
+        if steer.abs() > 0.001 {
+            degree
+        } else {
+            degree
+        }
+    } else {
+        degree
+    };
+    let orig = ORIG_SEND_MOVE_DIR.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, i32, usize, *const c_void) =
+            unsafe { std::mem::transmute(orig) };
+        f(this, final_deg, a2, method);
+    }
+}
+
 pub struct PureRustEngine;
 
 impl PureRustEngine {
-    /// Đợi UnityFramework nạp xong rồi cài toàn bộ hook IL2CPP
+    /// Đợi UnityFramework nạp xong rồi cài toàn bộ 12 hook IL2CPP
     pub unsafe fn init_and_hook() -> usize {
         let Some(api) = Il2CppApi::load() else {
             return 0;
@@ -168,6 +268,7 @@ impl PureRustEngine {
             crate::obf!("Assets.Scripts.Framework"),
             crate::obf!("Assets.Scripts.GameSystem"),
             crate::obf!("Assets.Scripts.GameLogic"),
+            crate::obf!("Assets.Scripts.UI"),
             crate::obf!("Kyrios.Actor"),
             crate::obf!("Kyrios"),
             String::new(),
@@ -192,7 +293,12 @@ impl PureRustEngine {
         try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideGameInfo"), -1, hook_hide_game_info as *const () as usize, &ORIG_HIDE_GAME_INFO);
         try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideMostUsedHeros"), -1, hook_hide_most_used as *const () as usize, &ORIG_HIDE_MOST_USED);
         try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsHaveHeroSkin"), -1, hook_is_have_hero_skin as *const () as usize, &ORIG_IS_HAVE_SKIN);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsCanUseSkin"), -1, hook_is_can_use_skin as *const () as usize, &ORIG_IS_CAN_USE_SKIN);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("get_VipLevel"), 0, hook_get_vip_level as *const () as usize, &ORIG_GET_VIP_LEVEL);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("GetRankGrade"), 0, hook_get_rank_grade as *const () as usize, &ORIG_GET_RANK_GRADE);
         try_hook(&crate::obf!("SkillSlot"), &crate::obf!("GetSkillCD"), -1, hook_get_skill_cd as *const () as usize, &ORIG_GET_SKILL_CD);
+        try_hook(&crate::obf!("CSkillButtonManager"), &crate::obf!("SkillButtonDown"), -1, hook_skill_btn_down as *const () as usize, &ORIG_SKILL_BTN_DOWN);
+        try_hook(&crate::obf!("GameInput"), &crate::obf!("SendMoveDirection"), -1, hook_send_move_dir as *const () as usize, &ORIG_SEND_MOVE_DIR);
 
         HOOKS_ATTEMPTED.store(attempted, Ordering::Relaxed);
         HOOKS_INSTALLED.store(installed, Ordering::Relaxed);

@@ -1,6 +1,7 @@
 #![allow(non_snake_case, unexpected_cfgs)]
 
 mod engine;
+mod hook;
 mod il2cpp;
 mod obf;
 mod state;
@@ -8,6 +9,7 @@ mod stealth;
 mod ui;
 
 use std::ffi::c_void;
+use std::time::Duration;
 use ctor::ctor;
 
 extern "C" {
@@ -25,8 +27,17 @@ extern "C" {
 fn entry() {
     unsafe {
         stealth::install_identity_stealth();
-        let _engine = engine::PureRustEngine::init();
         let when = dispatch_time(0, 500_000_000);
         dispatch_after_f(when, &_dispatch_main_q, std::ptr::null_mut(), ui::install_menu);
+
+        std::thread::spawn(|| {
+            for _ in 0..60 {
+                let installed = engine::PureRustEngine::init_and_hook();
+                if installed > 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        });
     }
 }

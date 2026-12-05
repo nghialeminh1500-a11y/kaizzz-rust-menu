@@ -1,8 +1,21 @@
-#![allow(dead_code)]
+#![allow(dead_code, non_snake_case)]
 
-use std::sync::atomic::Ordering;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::hook::install_il2cpp_hook;
 use crate::il2cpp::Il2CppApi;
 use crate::state::*;
+
+pub static HOOKS_INSTALLED: AtomicUsize = AtomicUsize::new(0);
+pub static HOOKS_ATTEMPTED: AtomicUsize = AtomicUsize::new(0);
+
+static ORIG_CAMERA_UPDATE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_CAMERA_GET_ZOOM: AtomicUsize = AtomicUsize::new(0);
+static ORIG_SET_VISIBLE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_HIDE_GAME_INFO: AtomicUsize = AtomicUsize::new(0);
+static ORIG_HIDE_MOST_USED: AtomicUsize = AtomicUsize::new(0);
+static ORIG_IS_HAVE_SKIN: AtomicUsize = AtomicUsize::new(0);
+static ORIG_GET_SKILL_CD: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Copy, Clone, Default)]
 pub struct Vec3 {
@@ -33,62 +46,159 @@ impl Vec3 {
     }
 }
 
-/// Bộ máy thuần Rust giải quyết đúng các lớp/hàm IL2CPP trích xuất từ Tumadam (Project_d.dll)
-pub struct PureRustEngine {
-    pub il2cpp: Option<Il2CppApi>,
-    pub camera_update_ptr: usize,
-    pub camera_zoom_ptr: usize,
-    pub hide_game_info_ptr: usize,
-    pub hide_most_used_ptr: usize,
-    pub hero_select_skin_ptr: usize,
-    pub banpick_skin_ptr: usize,
-    pub player_center_ptr: usize,
+extern "C" fn hook_camera_get_zoom(this: *mut c_void, method: *const c_void) -> f32 {
+    let orig = ORIG_CAMERA_GET_ZOOM.load(Ordering::Relaxed);
+    let base_zoom = if orig != 0 {
+        let f: extern "C" fn(*mut c_void, *const c_void) -> f32 = unsafe { std::mem::transmute(orig) };
+        f(this, method)
+    } else {
+        1.0
+    };
+    let cam = f32_load(&CAMERA_HEIGHT_BITS);
+    if cam > 0.01 {
+        base_zoom * (1.0 + (cam / 100.0).clamp(0.0, 1.5))
+    } else {
+        base_zoom
+    }
 }
 
-impl PureRustEngine {
-    pub unsafe fn init() -> Self {
-        let il2cpp = Il2CppApi::load();
-        let mut eng = Self {
-            il2cpp,
-            camera_update_ptr: 0,
-            camera_zoom_ptr: 0,
-            hide_game_info_ptr: 0,
-            hide_most_used_ptr: 0,
-            hero_select_skin_ptr: 0,
-            banpick_skin_ptr: 0,
-            player_center_ptr: 0,
-        };
-        if let Some(ref api) = eng.il2cpp {
-            let asm = crate::obf!("Project_d.dll");
-            let ns_fw = crate::obf!("Assets.Scripts.Framework");
-            let ns_gs = crate::obf!("Assets.Scripts.GameSystem");
+extern "C" fn hook_camera_update(this: *mut c_void, method: *const c_void) {
+    let orig = ORIG_CAMERA_UPDATE.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, *const c_void) = unsafe { std::mem::transmute(orig) };
+        f(this, method);
+    }
+    // Tick nhẹ trong frame (0 cấp phát heap)
+    if AUTO_FLO.load(Ordering::Relaxed) {
+        let _ = PureRustEngine::compute_flo_lunge_dir(Vec3::default(), &[], None);
+    }
+    if AUTO_BIJAN.load(Ordering::Relaxed) {
+        let _ = PureRustEngine::compute_bijan_steer(Vec3::default(), (0.0, 1.0), Vec3::default());
+    }
+}
 
-            if let Some(mi) = api.find_method_info(&asm, &ns_fw, &crate::obf!("CameraSystem"), &crate::obf!("Update"), 0) {
-                eng.camera_update_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
-            if let Some(mi) = api.find_method_info(&asm, &ns_fw, &crate::obf!("CameraSystem"), &crate::obf!("GetZoomRate"), 0) {
-                eng.camera_zoom_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
-            if let Some(mi) = api.find_method_info(&asm, &ns_gs, &crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideGameInfo"), 0) {
-                eng.hide_game_info_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
-            if let Some(mi) = api.find_method_info(&asm, &ns_gs, &crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideMostUsedHeros"), 0) {
-                eng.hide_most_used_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
-            if let Some(mi) = api.find_method_info(&asm, &ns_gs, &crate::obf!("HeroSelectNormalWindow"), &crate::obf!("OnSkinSelect"), 1) {
-                eng.hero_select_skin_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
-            if let Some(mi) = api.find_method_info(&asm, &ns_gs, &crate::obf!("HeroSelectBanPickWindow"), &crate::obf!("InitTeamHeroList"), 0) {
-                eng.banpick_skin_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
-            if let Some(mi) = api.find_method_info(&asm, &crate::obf!("Kyrios"), &crate::obf!("KyriosFramework"), &crate::obf!("get_playerCenter"), 0) {
-                eng.player_center_ptr = Il2CppApi::method_pointer(mi).unwrap_or(0);
-            }
+extern "C" fn hook_set_visible(
+    this: *mut c_void,
+    visible: u8,
+    a2: usize,
+    a3: usize,
+    method: *const c_void,
+) {
+    let orig = ORIG_SET_VISIBLE.load(Ordering::Relaxed);
+    let final_vis = if HACK_MAP.load(Ordering::Relaxed) { 1u8 } else { visible };
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, u8, usize, usize, *const c_void) =
+            unsafe { std::mem::transmute(orig) };
+        f(this, final_vis, a2, a3, method);
+    }
+}
+
+extern "C" fn hook_hide_game_info(this: *mut c_void, a1: usize, method: *const c_void) -> u8 {
+    if HACK_MAP.load(Ordering::Relaxed) || MOD_VIP10.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let orig = ORIG_HIDE_GAME_INFO.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, usize, *const c_void) -> u8 =
+            unsafe { std::mem::transmute(orig) };
+        f(this, a1, method)
+    } else {
+        0
+    }
+}
+
+extern "C" fn hook_hide_most_used(this: *mut c_void, a1: usize, method: *const c_void) -> u8 {
+    if HACK_MAP.load(Ordering::Relaxed) || MOD_VIP10.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let orig = ORIG_HIDE_MOST_USED.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, usize, *const c_void) -> u8 =
+            unsafe { std::mem::transmute(orig) };
+        f(this, a1, method)
+    } else {
+        0
+    }
+}
+
+extern "C" fn hook_is_have_hero_skin(
+    this: *mut c_void,
+    hero_id: u32,
+    skin_id: u32,
+    method: *const c_void,
+) -> u8 {
+    if MOD_SKIN.load(Ordering::Relaxed) {
+        return 1;
+    }
+    let orig = ORIG_IS_HAVE_SKIN.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, u32, u32, *const c_void) -> u8 =
+            unsafe { std::mem::transmute(orig) };
+        f(this, hero_id, skin_id, method)
+    } else {
+        0
+    }
+}
+
+extern "C" fn hook_get_skill_cd(this: *mut c_void, method: *const c_void) -> i32 {
+    let orig = ORIG_GET_SKILL_CD.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, *const c_void) -> i32 = unsafe { std::mem::transmute(orig) };
+        f(this, method)
+    } else {
+        0
+    }
+}
+
+pub struct PureRustEngine;
+
+impl PureRustEngine {
+    /// Đợi UnityFramework nạp xong rồi cài toàn bộ hook IL2CPP
+    pub unsafe fn init_and_hook() -> usize {
+        let Some(api) = Il2CppApi::load() else {
+            return 0;
+        };
+        let domain = (api.domain_get)();
+        if domain.is_null() {
+            return 0;
         }
-        eng
+        let _ = (api.thread_attach)(domain);
+
+        let ns_all = [
+            crate::obf!("Assets.Scripts.Framework"),
+            crate::obf!("Assets.Scripts.GameSystem"),
+            crate::obf!("Assets.Scripts.GameLogic"),
+            crate::obf!("Kyrios.Actor"),
+            crate::obf!("Kyrios"),
+            String::new(),
+        ];
+        let ns_refs: Vec<&str> = ns_all.iter().map(|s| s.as_str()).collect();
+
+        let mut installed = 0usize;
+        let mut attempted = 0usize;
+
+        let mut try_hook = |cls: &str, method: &str, args: i32, hook_fn: usize, orig: &AtomicUsize| {
+            attempted += 1;
+            if let Some(mi) = api.find_method_multi_ns(&ns_refs, cls, method, args) {
+                if install_il2cpp_hook(mi, hook_fn, orig) {
+                    installed += 1;
+                }
+            }
+        };
+
+        try_hook(&crate::obf!("CameraSystem"), &crate::obf!("GetZoomRate"), 0, hook_camera_get_zoom as *const () as usize, &ORIG_CAMERA_GET_ZOOM);
+        try_hook(&crate::obf!("CameraSystem"), &crate::obf!("Update"), 0, hook_camera_update as *const () as usize, &ORIG_CAMERA_UPDATE);
+        try_hook(&crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), -1, hook_set_visible as *const () as usize, &ORIG_SET_VISIBLE);
+        try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideGameInfo"), -1, hook_hide_game_info as *const () as usize, &ORIG_HIDE_GAME_INFO);
+        try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideMostUsedHeros"), -1, hook_hide_most_used as *const () as usize, &ORIG_HIDE_MOST_USED);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsHaveHeroSkin"), -1, hook_is_have_hero_skin as *const () as usize, &ORIG_IS_HAVE_SKIN);
+        try_hook(&crate::obf!("SkillSlot"), &crate::obf!("GetSkillCD"), -1, hook_get_skill_cd as *const () as usize, &ORIG_GET_SKILL_CD);
+
+        HOOKS_ATTEMPTED.store(attempted, Ordering::Relaxed);
+        HOOKS_INSTALLED.store(installed, Ordering::Relaxed);
+        installed
     }
 
-    /// Tính hướng lướt hoa Florentino bằng phép toán f32 thuần (0 cấp phát heap)
     #[inline(always)]
     pub fn compute_flo_lunge_dir(hero: Vec3, flowers: &[Vec3], target: Option<Vec3>) -> (f32, f32) {
         if !AUTO_FLO.load(Ordering::Relaxed) || flowers.is_empty() {
@@ -112,7 +222,6 @@ impl PureRustEngine {
         }
     }
 
-    /// Tính góc bẻ lái Bijan thuần f32 (không cập nhật UIKit trong tick -> giữ 60 FPS)
     #[inline(always)]
     pub fn compute_bijan_steer(pos: Vec3, fwd: (f32, f32), target: Vec3) -> f32 {
         if !AUTO_BIJAN.load(Ordering::Relaxed) {
@@ -124,7 +233,6 @@ impl PureRustEngine {
         cross.atan2(dot)
     }
 
-    /// Tính điểm đón đầu Aimbot theo DoLechAim
     #[inline(always)]
     pub fn compute_aim_lead(shooter: Vec3, target: Vec3, target_vel: Vec3, proj_speed: f32) -> (f32, f32) {
         if proj_speed <= 1.0 {

@@ -93,11 +93,59 @@ impl Il2CppApi {
         let klass = self.find_class(image_substr, ns, cls_name)?;
         let c_m = CString::new(method).ok()?;
         let mi = (self.class_get_method_from_name)(klass, c_m.as_ptr(), arg_count);
-        if mi.is_null() {
+        if mi.is_null() && arg_count >= 0 {
+            let mi_any = (self.class_get_method_from_name)(klass, c_m.as_ptr(), -1);
+            if mi_any.is_null() {
+                None
+            } else {
+                Some(mi_any)
+            }
+        } else if mi.is_null() {
             None
         } else {
             Some(mi)
         }
+    }
+
+    pub unsafe fn find_method_multi_ns(
+        &self,
+        namespaces: &[&str],
+        cls_name: &str,
+        method: &str,
+        arg_count: i32,
+    ) -> Option<*mut c_void> {
+        let domain = (self.domain_get)();
+        if domain.is_null() {
+            return None;
+        }
+        let mut count: usize = 0;
+        let assemblies = (self.domain_get_assemblies)(domain, &mut count);
+        let c_cls = CString::new(cls_name).ok()?;
+        let c_m = CString::new(method).ok()?;
+        for &ns in namespaces {
+            let Ok(c_ns) = CString::new(ns) else { continue };
+            for i in 0..count {
+                let asm = *assemblies.add(i);
+                let img = (self.assembly_get_image)(asm);
+                if img.is_null() {
+                    continue;
+                }
+                let klass = (self.class_from_name)(img, c_ns.as_ptr(), c_cls.as_ptr());
+                if !klass.is_null() {
+                    let mi = (self.class_get_method_from_name)(klass, c_m.as_ptr(), arg_count);
+                    if !mi.is_null() {
+                        return Some(mi);
+                    }
+                    if arg_count >= 0 {
+                        let mi_any = (self.class_get_method_from_name)(klass, c_m.as_ptr(), -1);
+                        if !mi_any.is_null() {
+                            return Some(mi_any);
+                        }
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Lấy con trỏ hàm gốc (methodPointer) nằm ở offset 0 của struct MethodInfo trong IL2CPP arm64

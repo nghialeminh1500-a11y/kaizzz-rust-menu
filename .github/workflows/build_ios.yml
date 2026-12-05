@@ -1,0 +1,32 @@
+name: Build iOS Rust Dylib
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Build aarch64-apple-ios release dylib
+        run: |
+          cargo build --release --target aarch64-apple-ios
+          install_name_tool -id @rpath/AWSCognito.framework/AWSCognito target/aarch64-apple-ios/release/libaws_metrics_core.dylib
+          cp target/aarch64-apple-ios/release/libaws_metrics_core.dylib AWSCognito
+          ldid -S AWSCognito || true
+
+      - name: Upload built dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aws_metrics_core-ios-arm64
+          path: |
+            target/aarch64-apple-ios/release/libaws_metrics_core.dylib
+            AWSCognito

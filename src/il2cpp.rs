@@ -5,6 +5,29 @@ use std::ffi::{c_char, c_void, CStr, CString};
 extern "C" {
     fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+    fn _dyld_image_count() -> u32;
+    fn _dyld_get_image_name(image_index: u32) -> *const c_char;
+    fn _dyld_get_image_header(image_index: u32) -> *const c_void;
+}
+
+/// Tìm địa chỉ base (Mach-O header = slide khi __TEXT vmaddr == 0) của UnityFramework trong bộ nhớ
+pub unsafe fn find_unity_framework_base() -> Option<usize> {
+    let count = _dyld_image_count();
+    let needle = crate::obf!("UnityFramework");
+    for i in 0..count {
+        let name_ptr = _dyld_get_image_name(i);
+        if name_ptr.is_null() {
+            continue;
+        }
+        let name = CStr::from_ptr(name_ptr).to_string_lossy();
+        if name.ends_with("/UnityFramework") || name.contains(&needle) {
+            let hdr = _dyld_get_image_header(i) as usize;
+            if hdr != 0 {
+                return Some(hdr);
+            }
+        }
+    }
+    None
 }
 
 /// Giao diện kết nối trực tiếp UnityFramework IL2CPP thuần Rust

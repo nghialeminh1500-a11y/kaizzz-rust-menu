@@ -94,6 +94,15 @@ unsafe fn build_trampoline(orig_addr: usize) -> Option<usize> {
             ((cursor + 4) as *mut u32).write_unaligned(w1);
             ((cursor + 8) as *mut u32).write_unaligned(w2);
             cursor += 12;
+        } else if (insn & 0xFC00_0000) == 0x1400_0000 {
+            // Unconditional B imm26 -> relocate as absolute jump
+            let mut imm26 = (insn & 0x03FF_FFFF) as i64;
+            if (imm26 & (1 << 25)) != 0 {
+                imm26 |= !((1 << 26) - 1);
+            }
+            let target = (pc as i64).wrapping_add(imm26 << 2) as usize;
+            write_abs_jump(cursor as *mut u8, target);
+            cursor += 16;
         } else if is_pc_relative_insn(insn) {
             return None;
         } else {
@@ -190,4 +199,138 @@ pub unsafe fn install_il2cpp_hook(
     }
 
     true
+}
+
+#[inline(always)]
+unsafe fn install_inline_at(orig_addr: usize, hook_fn: usize, orig_out: &AtomicUsize) -> bool {
+    // Không patch hàm quá ngắn (< 16 bytes) để tránh đè sang hàm kế tiếp
+    for i in 0..4 {
+        let w = *((orig_addr + i * 4) as *const u32);
+        if w == 0xD65F_03C0 || w == 0xD65F_0FFF {
+            return false;
+        }
+    }
+    let Some(tramp) = build_trampoline(orig_addr) else {
+        return false;
+    };
+    let page_sz = (getpagesize().max(4096)) as usize;
+    let page_start = orig_addr & !(page_sz - 1);
+    let span = if (orig_addr + 16) > (page_start + page_sz) {
+        page_sz * 2
+    } else {
+        page_sz
+    };
+    if vm_protect(
+        mach_task_self_,
+        page_start,
+        span,
+        0,
+        VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY,
+    ) != 0
+    {
+        return false;
+    }
+    write_abs_jump(orig_addr as *mut u8, hook_fn);
+    let _ = vm_protect(
+        mach_task_self_,
+        page_start,
+        span,
+        0,
+        VM_PROT_READ | VM_PROT_EXECUTE,
+    );
+    sys_icache_invalidate(orig_addr as *mut c_void, 16);
+    orig_out.store(tramp, Ordering::Relaxed);
+    INLINE_HOOKS_OK.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+/// Cài hook trực tiếp qua UnityFramework base + RVA:
+/// - Tự nhận diện stub hook-slot (__＄​: ADRP+ADD+BR X17 hoặc B -> LDR X17, lit; CBZ X17, +8; BR X17)
+///   và ghi trực tiếp con trỏ hook vào slot dữ liệu (không sửa .text, không đè +4/+12).
+/// - Với hàm thường (> 16 bytes), dùng ARM64 inline trampoline.
+pub unsafe fn install_rva_hook(
+    uf_base: usize,
+    rva: usize,
+    hook_fn: usize,
+    orig_out: &AtomicUsize,
+) -> bool {
+    if uf_base == 0 || rva == 0 || hook_fn == 0 {
+        return false;
+    }
+    let target = uf_base + rva;
+    let w0 = *(target as *const u32);
+    let w1 = *((target + 4) as *const u32);
+    let w2 = *((target + 8) as *const u32);
+
+    let mut stub_addr: usize = 0;
+    // Case A: ADRP X17, page; ADD X17, X17, #off12; BR X17
+    if (w0 & 0x9F00_001F) == 0x9000_0011
+        && (w1 & 0xFFC0_03FF) == 0x9100_0231
+        && w2 == 0xD61F_0220
+    {
+        let immlo = ((w0 >> 29) & 0x3) as i64;
+        let immhi = ((w0 >> 5) & 0x7_FFFF) as i64;
+        let mut imm = (immhi << 2) | immlo;
+        if (imm & (1 << 20)) != 0 {
+            imm |= !((1 << 21) - 1);
+        }
+        let page = ((target as i64) & !0xFFF).wrapping_add(imm << 12);
+        let add_imm12 = ((w1 >> 10) & 0xFFF) as i64;
+        stub_addr = page.wrapping_add(add_imm12) as usize;
+    } else if (w0 & 0xFC00_0000) == 0x1400_0000 {
+        // Case B: B imm26
+        let mut imm26 = (w0 & 0x03FF_FFFF) as i64;
+        if (imm26 & (1 << 25)) != 0 {
+            imm26 |= !((1 << 26) - 1);
+        }
+        stub_addr = (target as i64).wrapping_add(imm26 << 2) as usize;
+    }
+
+    if stub_addr != 0 {
+        let s0 = *(stub_addr as *const u32);
+        let s1 = *((stub_addr + 4) as *const u32);
+        let s2 = *((stub_addr + 8) as *const u32);
+        // LDR X17, lit19; CBZ X17, +8; BR X17
+        if (s0 & 0xFF00_001F) == 0x5800_0011
+            && (s1 & 0xFF00_001F) == 0xB400_0011
+            && s2 == 0xD61F_0220
+        {
+            let mut imm19 = ((s0 >> 5) & 0x7_FFFF) as i64;
+            if (imm19 & (1 << 18)) != 0 {
+                imm19 |= !((1 << 19) - 1);
+            }
+            let slot_addr = (stub_addr as i64).wrapping_add(imm19 << 2) as usize;
+            let slot_ptr = slot_addr as *mut usize;
+            let existing = slot_ptr.read_volatile();
+            orig_out.store(
+                if existing != 0 { existing } else { stub_addr + 12 },
+                Ordering::Relaxed,
+            );
+
+            let page_sz = (getpagesize().max(4096)) as usize;
+            let page_start = slot_addr & !(page_sz - 1);
+            if vm_protect(
+                mach_task_self_,
+                page_start,
+                page_sz,
+                0,
+                VM_PROT_READ | VM_PROT_WRITE,
+            ) == 0
+                || vm_protect(
+                    mach_task_self_,
+                    page_start,
+                    page_sz,
+                    0,
+                    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY,
+                ) == 0
+            {
+                slot_ptr.write_volatile(hook_fn);
+                INLINE_HOOKS_OK.fetch_add(1, Ordering::Relaxed);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    install_inline_at(target, hook_fn, orig_out)
 }

@@ -2,8 +2,8 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use crate::hook::{install_il2cpp_hook, install_rva_hook};
-use crate::il2cpp::{find_unity_framework_base, Il2CppApi};
+use crate::hook::install_il2cpp_hook;
+use crate::il2cpp::Il2CppApi;
 use crate::state::*;
 
 pub static HOOKS_INSTALLED: AtomicUsize = AtomicUsize::new(0);
@@ -253,96 +253,55 @@ extern "C" fn hook_send_move_dir(
 pub struct PureRustEngine;
 
 impl PureRustEngine {
-    /// Đợi UnityFramework nạp xong rồi cài toàn bộ 12 hook (ưu tiên RVA trực tiếp khi il2cpp_* bị strip)
+    /// Đợi UnityFramework nạp xong rồi cài toàn bộ 12 hook IL2CPP
     pub unsafe fn init_and_hook() -> usize {
-        if HOOKS_INSTALLED.load(Ordering::Relaxed) > 0 {
-            return HOOKS_INSTALLED.load(Ordering::Relaxed);
+        let Some(api) = Il2CppApi::load() else {
+            return 0;
+        };
+        let domain = (api.domain_get)();
+        if domain.is_null() {
+            return 0;
         }
+        let _ = (api.thread_attach)(domain);
+
+        let ns_all = [
+            crate::obf!("Assets.Scripts.Framework"),
+            crate::obf!("Assets.Scripts.GameSystem"),
+            crate::obf!("Assets.Scripts.GameLogic"),
+            crate::obf!("Assets.Scripts.UI"),
+            crate::obf!("Kyrios.Actor"),
+            crate::obf!("Kyrios"),
+            String::new(),
+        ];
+        let ns_refs: Vec<&str> = ns_all.iter().map(|s| s.as_str()).collect();
 
         let mut installed = 0usize;
         let mut attempted = 0usize;
-        let mut log_buf = String::new();
 
-        if let Some(api) = Il2CppApi::load() {
-            let domain = (api.domain_get)();
-            if !domain.is_null() {
-                let _ = (api.thread_attach)(domain);
-                let ns_all = [
-                    crate::obf!("Assets.Scripts.Framework"),
-                    crate::obf!("Assets.Scripts.GameSystem"),
-                    crate::obf!("Assets.Scripts.GameLogic"),
-                    crate::obf!("Assets.Scripts.UI"),
-                    crate::obf!("Kyrios.Actor"),
-                    crate::obf!("Kyrios"),
-                    String::new(),
-                ];
-                let ns_refs: Vec<&str> = ns_all.iter().map(|s| s.as_str()).collect();
-                let mut try_hook = |cls: &str, method: &str, args: i32, hook_fn: usize, orig: &AtomicUsize| {
-                    attempted += 1;
-                    if let Some((klass, mi)) = api.find_method_multi_ns(&ns_refs, cls, method, args) {
-                        if install_il2cpp_hook(klass, mi, hook_fn, orig) {
-                            installed += 1;
-                        }
-                    }
-                };
-                try_hook(&crate::obf!("CameraSystem"), &crate::obf!("GetZoomRate"), 0, hook_camera_get_zoom as *const () as usize, &ORIG_CAMERA_GET_ZOOM);
-                try_hook(&crate::obf!("CameraSystem"), &crate::obf!("Update"), 0, hook_camera_update as *const () as usize, &ORIG_CAMERA_UPDATE);
-                try_hook(&crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), -1, hook_set_visible as *const () as usize, &ORIG_SET_VISIBLE);
-                try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideGameInfo"), -1, hook_hide_game_info as *const () as usize, &ORIG_HIDE_GAME_INFO);
-                try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideMostUsedHeros"), -1, hook_hide_most_used as *const () as usize, &ORIG_HIDE_MOST_USED);
-                try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsHaveHeroSkin"), -1, hook_is_have_hero_skin as *const () as usize, &ORIG_IS_HAVE_SKIN);
-                try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsCanUseSkin"), -1, hook_is_can_use_skin as *const () as usize, &ORIG_IS_CAN_USE_SKIN);
-                try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("get_VipLevel"), 0, hook_get_vip_level as *const () as usize, &ORIG_GET_VIP_LEVEL);
-                try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("GetRankGrade"), 0, hook_get_rank_grade as *const () as usize, &ORIG_GET_RANK_GRADE);
-                try_hook(&crate::obf!("SkillSlot"), &crate::obf!("GetSkillCD"), -1, hook_get_skill_cd as *const () as usize, &ORIG_GET_SKILL_CD);
-                try_hook(&crate::obf!("CSkillButtonManager"), &crate::obf!("SkillButtonDown"), -1, hook_skill_btn_down as *const () as usize, &ORIG_SKILL_BTN_DOWN);
-                try_hook(&crate::obf!("GameInput"), &crate::obf!("SendMoveDirection"), -1, hook_send_move_dir as *const () as usize, &ORIG_SEND_MOVE_DIR);
-            }
-        }
-
-        if installed == 0 {
-            if let Some(uf_base) = find_unity_framework_base() {
-                attempted = 0;
-                log_buf.push_str(&format!("uf_base=0x{:x}\n", uf_base));
-                let targets: [(&str, usize, usize, &AtomicUsize); 12] = [
-                    ("CameraSystem.GetZoomRate", 0x0541_1ef0, hook_camera_get_zoom as *const () as usize, &ORIG_CAMERA_GET_ZOOM),
-                    ("CameraSystem.Update", 0x0540_e2ec, hook_camera_update as *const () as usize, &ORIG_CAMERA_UPDATE),
-                    ("LVActorLinker.SetVisible", 0x04a3_836c, hook_set_visible as *const () as usize, &ORIG_SET_VISIBLE),
-                    ("CPlayerInfoSystems.IsNeedHideGameInfo", 0x00e1_d1a4, hook_hide_game_info as *const () as usize, &ORIG_HIDE_GAME_INFO),
-                    ("CPlayerInfoSystems.IsNeedHideMostUsedHeros", 0x00e1_d2d8, hook_hide_most_used as *const () as usize, &ORIG_HIDE_MOST_USED),
-                    ("CRoleInfo.IsHaveHeroSkin", 0x0615_8518, hook_is_have_hero_skin as *const () as usize, &ORIG_IS_HAVE_SKIN),
-                    ("CRoleInfo.IsCanUseSkin", 0x0615_86e0, hook_is_can_use_skin as *const () as usize, &ORIG_IS_CAN_USE_SKIN),
-                    ("CRoleInfo.get_GameVipLevel", 0x0615_c748, hook_get_vip_level as *const () as usize, &ORIG_GET_VIP_LEVEL),
-                    ("CRoleInfo.HasVip", 0x0616_966c, hook_get_rank_grade as *const () as usize, &ORIG_GET_RANK_GRADE),
-                    ("SkillSlot.get_CurSkillCD", 0x065e_1c6c, hook_get_skill_cd as *const () as usize, &ORIG_GET_SKILL_CD),
-                    ("CSkillButtonManager.SkillButtonDown", 0x05fb_5410, hook_skill_btn_down as *const () as usize, &ORIG_SKILL_BTN_DOWN),
-                    ("GameInput.SendMoveDirection", 0x0672_1e80, hook_send_move_dir as *const () as usize, &ORIG_SEND_MOVE_DIR),
-                ];
-                for (name, rva, hook_fn, orig) in targets {
-                    attempted += 1;
-                    let ok = install_rva_hook(uf_base, rva, hook_fn, orig);
-                    if ok {
-                        installed += 1;
-                    }
-                    log_buf.push_str(&format!("{} (0x{:x}) -> {}\n", name, rva, if ok { "OK" } else { "FAIL" }));
+        let mut try_hook = |cls: &str, method: &str, args: i32, hook_fn: usize, orig: &AtomicUsize| {
+            attempted += 1;
+            if let Some((klass, mi)) = api.find_method_multi_ns(&ns_refs, cls, method, args) {
+                if install_il2cpp_hook(klass, mi, hook_fn, orig) {
+                    installed += 1;
                 }
             }
-        }
+        };
+
+        try_hook(&crate::obf!("CameraSystem"), &crate::obf!("GetZoomRate"), 0, hook_camera_get_zoom as *const () as usize, &ORIG_CAMERA_GET_ZOOM);
+        try_hook(&crate::obf!("CameraSystem"), &crate::obf!("Update"), 0, hook_camera_update as *const () as usize, &ORIG_CAMERA_UPDATE);
+        try_hook(&crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), -1, hook_set_visible as *const () as usize, &ORIG_SET_VISIBLE);
+        try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideGameInfo"), -1, hook_hide_game_info as *const () as usize, &ORIG_HIDE_GAME_INFO);
+        try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideMostUsedHeros"), -1, hook_hide_most_used as *const () as usize, &ORIG_HIDE_MOST_USED);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsHaveHeroSkin"), -1, hook_is_have_hero_skin as *const () as usize, &ORIG_IS_HAVE_SKIN);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsCanUseSkin"), -1, hook_is_can_use_skin as *const () as usize, &ORIG_IS_CAN_USE_SKIN);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("get_VipLevel"), 0, hook_get_vip_level as *const () as usize, &ORIG_GET_VIP_LEVEL);
+        try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("GetRankGrade"), 0, hook_get_rank_grade as *const () as usize, &ORIG_GET_RANK_GRADE);
+        try_hook(&crate::obf!("SkillSlot"), &crate::obf!("GetSkillCD"), -1, hook_get_skill_cd as *const () as usize, &ORIG_GET_SKILL_CD);
+        try_hook(&crate::obf!("CSkillButtonManager"), &crate::obf!("SkillButtonDown"), -1, hook_skill_btn_down as *const () as usize, &ORIG_SKILL_BTN_DOWN);
+        try_hook(&crate::obf!("GameInput"), &crate::obf!("SendMoveDirection"), -1, hook_send_move_dir as *const () as usize, &ORIG_SEND_MOVE_DIR);
 
         HOOKS_ATTEMPTED.store(attempted, Ordering::Relaxed);
         HOOKS_INSTALLED.store(installed, Ordering::Relaxed);
-
-        if !log_buf.is_empty() {
-            log_buf.push_str(&format!(
-                "SUMMARY: installed={}/{} inline={}\n",
-                installed,
-                attempted,
-                crate::hook::INLINE_HOOKS_OK.load(Ordering::Relaxed)
-            ));
-            let log_path = std::env::temp_dir().join("kaizzz_hook.log");
-            let _ = std::fs::write(log_path, log_buf);
-        }
-
         installed
     }
 

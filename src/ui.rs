@@ -20,10 +20,12 @@ static mut HIDE_BTN: *mut Object = std::ptr::null_mut();
 static mut FPS_BTN: *mut Object = std::ptr::null_mut();
 static mut RANK_BTN: *mut Object = std::ptr::null_mut();
 static mut STATUS_LBL: *mut Object = std::ptr::null_mut();
+static mut PAGE_TITLE_LBL: *mut Object = std::ptr::null_mut();
 static mut CAM_VAL_LBL: *mut Object = std::ptr::null_mut();
 static mut AIM_VAL_LBL: *mut Object = std::ptr::null_mut();
-static mut TAB_PAGES: [*mut Object; 4] = [std::ptr::null_mut(); 4];
-static mut TAB_BTNS: [*mut Object; 4] = [std::ptr::null_mut(); 4];
+static mut TAB_PAGES: [*mut Object; 6] = [std::ptr::null_mut(); 6];
+static mut TAB_BTNS: [*mut Object; 6] = [std::ptr::null_mut(); 6];
+static mut TAB_ACCENTS: [*mut Object; 6] = [std::ptr::null_mut(); 6];
 static REGISTER_ONCE: Once = Once::new();
 static RETRY_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
@@ -44,6 +46,14 @@ struct CGSize {
 struct CGRect {
     origin: CGPoint,
     size: CGSize,
+}
+#[repr(C)]
+#[derive(Copy, Clone)]
+struct UIEdgeInsets {
+    top: f64,
+    left: f64,
+    bottom: f64,
+    right: f64,
 }
 
 unsafe impl Encode for CGPoint {
@@ -80,6 +90,22 @@ unsafe fn font(size: f64, bold: bool) -> *mut Object {
     }
 }
 
+unsafe fn sf_icon(name: &str, size: f64) -> *mut Object {
+    let cfg: *mut Object = msg_send![
+        class!(UIImageSymbolConfiguration),
+        configurationWithPointSize: size weight: 6isize
+    ];
+    let img: *mut Object = msg_send![
+        class!(UIImage),
+        systemImageNamed: nsstr(name) withConfiguration: cfg
+    ];
+    if !img.is_null() {
+        let templ: *mut Object = msg_send![img, imageWithRenderingMode: 2isize];
+        return templ;
+    }
+    std::ptr::null_mut()
+}
+
 unsafe fn point_in_view(win: &Object, pt: CGPoint, view: *mut Object) -> bool {
     if view.is_null() {
         return false;
@@ -109,29 +135,48 @@ extern "C" fn win_hit_test(this: &Object, _cmd: Sel, pt: CGPoint, ev: *mut Objec
     }
 }
 
+extern "C" fn rvc_supported_orientations(_this: &Object, _cmd: Sel) -> usize {
+    24usize // UIInterfaceOrientationMaskLandscape
+}
+
+extern "C" fn rvc_should_autorotate(_this: &Object, _cmd: Sel) -> BOOL {
+    YES
+}
+
+extern "C" fn rvc_prefers_status_bar_hidden(_this: &Object, _cmd: Sel) -> BOOL {
+    YES
+}
+
+pub extern "C" fn refresh_status_on_main(_ctx: *mut c_void) {
+    unsafe {
+        refresh_status_label();
+    }
+}
+
 fn switch_meta(
     tag: isize,
 ) -> Option<(
     &'static std::sync::atomic::AtomicBool,
     &'static str,
     &'static str,
+    &'static str,
 )> {
     match tag {
-        101 => Some((&HACK_MAP, "HackMap", "Hack Map (Hiện địch)")),
-        102 => Some((&COOLDOWN_SHOW, "TDCooldownStyle", "Hiện hồi chiêu địch")),
-        103 => Some((&MOD_VIP10, "TDVip", "Mod VIP 10")),
-        104 => Some((&MOD_RANK, "TDRankEnabled", "Bật Mod Rank")),
-        105 => Some((&MOD_SKIN, "ModSkin", "Mở khóa Mod Skin")),
-        201 => Some((&AIM_BUBBLE_VISIBLE, "TDAimVisible", "Hiện nút Aim nổi")),
-        202 => Some((&AIM_SKILL_1, "AimSkill1", "Aim Chiêu 1")),
-        203 => Some((&AIM_SKILL_2, "AimSkill2", "Aim Chiêu 2")),
-        204 => Some((&AIM_SKILL_3, "AimSkill3", "Aim Chiêu 3")),
-        301 => Some((&AUTO_FLO, "MER.Florentino.Enabled", "Auto múa Florentino")),
-        302 => Some((&AUTO_BIJAN, "MER438.bijan.drive", "Auto lái Bijan")),
-        303 => Some((&AUTO_EDRAS, "MER.Edras.Enabled", "Macro Edras")),
-        304 => Some((&ELANDOR_PREDICT, "MER438.elandor.predict", "Eland'orr Dự đoán")),
-        305 => Some((&ELANDOR_CIRCLE, "MER438.elandor.circle", "Eland'orr Vòng bướm")),
-        501 => Some((&MUSIC_ENABLED, "Music.function.music", "Âm thanh Menu")),
+        101 => Some((&HACK_MAP, "HackMap", "Hack Map", "eye.fill")),
+        102 => Some((&COOLDOWN_SHOW, "TDCooldownStyle", "Hiện hồi chiêu địch", "timer")),
+        103 => Some((&MOD_VIP10, "TDVip", "Mod VIP 10", "crown.fill")),
+        104 => Some((&MOD_RANK, "TDRankEnabled", "Mod Rank", "rosette")),
+        105 => Some((&MOD_SKIN, "ModSkin", "Mod Skin", "sparkles")),
+        201 => Some((&AIM_BUBBLE_VISIBLE, "TDAimVisible", "Hiện nút Aim nổi", "scope")),
+        202 => Some((&AIM_SKILL_1, "AimSkill1", "Aim Skill 1", "1.circle.fill")),
+        203 => Some((&AIM_SKILL_2, "AimSkill2", "Aim Skill 2", "2.circle.fill")),
+        204 => Some((&AIM_SKILL_3, "AimSkill3", "Aim Skill 3", "3.circle.fill")),
+        301 => Some((&AUTO_FLO, "MER.Florentino.Enabled", "Auto múa Florentino", "bolt.fill")),
+        302 => Some((&AUTO_BIJAN, "MER438.bijan.drive", "Auto lái Bijan", "steeringwheel")),
+        303 => Some((&AUTO_EDRAS, "MER.Edras.Enabled", "Macro Edras", "flame.fill")),
+        304 => Some((&ELANDOR_PREDICT, "MER438.elandor.predict", "Eland'orr Dự đoán", "location.north.fill")),
+        305 => Some((&ELANDOR_CIRCLE, "MER438.elandor.circle", "Eland'orr Vòng bướm", "circle.dashed")),
+        501 => Some((&MUSIC_ENABLED, "Music.function.music", "Âm thanh Menu", "music.note")),
         _ => None,
     }
 }
@@ -144,16 +189,16 @@ unsafe fn refresh_status_label() {
     let att = HOOKS_ATTEMPTED.load(Ordering::Relaxed);
     let inl = INLINE_HOOKS_OK.load(Ordering::Relaxed);
     let txt = if att == 0 {
-        "Đang chờ Unity...".to_string()
+        "Waiting Unity...".to_string()
     } else {
-        format!("Hook {}/{} • Inline {}", inst, att, inl)
+        format!("Hook {}/{} • Inl {}", inst, att, inl)
     };
     let col = if inl > 0 {
-        rgba(0.25, 0.88, 0.48, 1.0)
+        rgba(0.25, 0.90, 0.52, 1.0)
     } else if inst > 0 {
         rgba(0.98, 0.78, 0.18, 1.0)
     } else {
-        rgba(0.65, 0.68, 0.75, 1.0)
+        rgba(0.60, 0.64, 0.72, 1.0)
     };
     let _: () = msg_send![STATUS_LBL, setText: nsstr(&txt)];
     let _: () = msg_send![STATUS_LBL, setTextColor: col];
@@ -170,25 +215,6 @@ extern "C" fn act_toggle_menu(_this: &Object, _cmd: Sel, _sender: *mut Object) {
             refresh_status_label();
         }
         let _: () = msg_send![PANEL_VIEW, setHidden: if next { NO } else { YES }];
-    }
-}
-
-extern "C" fn rvc_supported_orientations(_this: &Object, _cmd: Sel) -> usize {
-    // UIInterfaceOrientationMaskLandscape = LandscapeLeft (1<<4) | LandscapeRight (1<<3) = 24
-    24usize
-}
-
-extern "C" fn rvc_should_autorotate(_this: &Object, _cmd: Sel) -> BOOL {
-    YES
-}
-
-extern "C" fn rvc_prefers_status_bar_hidden(_this: &Object, _cmd: Sel) -> BOOL {
-    YES
-}
-
-pub extern "C" fn refresh_status_on_main(_ctx: *mut c_void) {
-    unsafe {
-        refresh_status_label();
     }
 }
 
@@ -218,24 +244,32 @@ extern "C" fn act_select_tab(_this: &Object, _cmd: Sel, sender: *mut Object) {
     unsafe {
         let idx: isize = msg_send![sender, tag];
         ACTIVE_TAB.store(idx as i32, Ordering::Relaxed);
-        for i in 0..4usize {
+        let titles = ["MAIN", "AIMBOT", "MODSKIN", "AUTO", "MACRO", "FUNCTION"];
+        if !PAGE_TITLE_LBL.is_null() && (idx as usize) < titles.len() {
+            let _: () = msg_send![PAGE_TITLE_LBL, setText: nsstr(titles[idx as usize])];
+        }
+        for i in 0..6usize {
             let active = i as isize == idx;
             if !TAB_PAGES[i].is_null() {
                 let _: () = msg_send![TAB_PAGES[i], setHidden: if active { NO } else { YES }];
             }
             if !TAB_BTNS[i].is_null() {
                 let bg = if active {
-                    rgba(0.92, 0.70, 0.03, 1.0)
+                    rgba(0.95, 0.72, 0.06, 0.16)
                 } else {
-                    rgba(0.11, 0.12, 0.16, 1.0)
+                    rgba(0.0, 0.0, 0.0, 0.0)
                 };
                 let fg = if active {
-                    rgba(0.05, 0.04, 0.03, 1.0)
+                    rgba(0.98, 0.78, 0.18, 1.0)
                 } else {
-                    rgba(0.82, 0.84, 0.90, 1.0)
+                    rgba(0.68, 0.71, 0.78, 1.0)
                 };
                 let _: () = msg_send![TAB_BTNS[i], setBackgroundColor: bg];
                 let _: () = msg_send![TAB_BTNS[i], setTitleColor: fg forState: 0usize];
+                let _: () = msg_send![TAB_BTNS[i], setTintColor: fg];
+            }
+            if !TAB_ACCENTS[i].is_null() {
+                let _: () = msg_send![TAB_ACCENTS[i], setHidden: if active { NO } else { YES }];
             }
         }
     }
@@ -247,7 +281,7 @@ extern "C" fn act_toggle_hide(_this: &Object, _cmd: Sel, _sender: *mut Object) {
         HIDE_HACK.store(next, Ordering::Relaxed);
         save_bool("HideHacker", next);
         if !HIDE_BTN.is_null() {
-            let _: () = msg_send![HIDE_BTN, setTitle: nsstr(if next { "HIDE: ON" } else { "HIDE" }) forState: 0usize];
+            let _: () = msg_send![HIDE_BTN, setTitle: nsstr(if next { "HIDE HACK: ON" } else { "HIDE HACK: OFF" }) forState: 0usize];
         }
         if !BUBBLE_BTN.is_null() {
             let _: () = msg_send![BUBBLE_BTN, setAlpha: if next { 0.12f64 } else { 0.96f64 }];
@@ -266,7 +300,7 @@ extern "C" fn act_cycle_fps(_this: &Object, _cmd: Sel, _sender: *mut Object) {
         MENU_FPS.store(next, Ordering::Relaxed);
         save_int("RavenMenuFPS", next);
         if !FPS_BTN.is_null() {
-            let _: () = msg_send![FPS_BTN, setTitle: nsstr(&format!("{}Hz", next)) forState: 0usize];
+            let _: () = msg_send![FPS_BTN, setTitle: nsstr(&format!("{} FPS", next)) forState: 0usize];
         }
     }
 }
@@ -296,7 +330,7 @@ extern "C" fn act_cycle_rank(_this: &Object, _cmd: Sel, _sender: *mut Object) {
 extern "C" fn act_switch_changed(_this: &Object, _cmd: Sel, sender: *mut Object) {
     unsafe {
         let tag: isize = msg_send![sender, tag];
-        if let Some((atom, key, _label)) = switch_meta(tag) {
+        if let Some((atom, key, _label, _icon)) = switch_meta(tag) {
             let is_on: BOOL = msg_send![sender, isOn];
             let next = is_on == YES;
             atom.store(next, Ordering::Relaxed);
@@ -417,63 +451,74 @@ unsafe fn register_classes() {
     });
 }
 
-unsafe fn make_switch_card(page: *mut Object, y: f64, tag: isize, handler: *mut Object) {
-    if let Some((atom, _key, label)) = switch_meta(tag) {
+unsafe fn make_td_row(page: *mut Object, y: f64, width: f64, tag: isize, handler: *mut Object) {
+    if let Some((atom, _key, label, icon_name)) = switch_meta(tag) {
         let on = atom.load(Ordering::Relaxed);
-        let card: *mut Object = msg_send![class!(UIView), alloc];
-        let card: *mut Object = msg_send![card, initWithFrame: CGRect { origin: CGPoint { x: 8.0, y }, size: CGSize { width: 304.0, height: 42.0 } }];
-        let _: () = msg_send![card, setBackgroundColor: rgba(0.10, 0.11, 0.15, 0.96)];
-        let cl: *mut Object = msg_send![card, layer];
-        let _: () = msg_send![cl, setCornerRadius: 11.0f64];
-        let _: () = msg_send![cl, setBorderWidth: 0.7f64];
+        let row: *mut Object = msg_send![class!(UIView), alloc];
+        let row: *mut Object = msg_send![row, initWithFrame: CGRect { origin: CGPoint { x: 0.0, y }, size: CGSize { width, height: 42.0 } }];
+        let _: () = msg_send![row, setBackgroundColor: rgba(0.11, 0.125, 0.17, 0.92)];
+        let rl: *mut Object = msg_send![row, layer];
+        let _: () = msg_send![rl, setCornerRadius: 11.0f64];
+        let _: () = msg_send![rl, setBorderWidth: 0.6f64];
         let bc: *mut Object = rgba(1.0, 1.0, 1.0, 0.08);
         let bc_cg: *mut c_void = msg_send![bc, CGColor];
-        let _: () = msg_send![cl, setBorderColor: bc_cg];
+        let _: () = msg_send![rl, setBorderColor: bc_cg];
+
+        let icon_img = sf_icon(icon_name, 14.0);
+        if !icon_img.is_null() {
+            let iv: *mut Object = msg_send![class!(UIImageView), alloc];
+            let iv: *mut Object = msg_send![iv, initWithFrame: CGRect { origin: CGPoint { x: 12.0, y: 12.0 }, size: CGSize { width: 18.0, height: 18.0 } }];
+            let _: () = msg_send![iv, setImage: icon_img];
+            let _: () = msg_send![iv, setContentMode: 1isize];
+            let _: () = msg_send![iv, setTintColor: rgba(0.98, 0.78, 0.18, 1.0)];
+            let _: () = msg_send![row, addSubview: iv];
+        }
 
         let lbl: *mut Object = msg_send![class!(UILabel), alloc];
-        let lbl: *mut Object = msg_send![lbl, initWithFrame: CGRect { origin: CGPoint { x: 12.0, y: 0.0 }, size: CGSize { width: 228.0, height: 42.0 } }];
+        let lbl: *mut Object = msg_send![lbl, initWithFrame: CGRect { origin: CGPoint { x: 38.0, y: 0.0 }, size: CGSize { width: width - 102.0, height: 42.0 } }];
         let _: () = msg_send![lbl, setText: nsstr(label)];
         let _: () = msg_send![lbl, setTextColor: rgba(0.95, 0.96, 0.98, 1.0)];
         let _: () = msg_send![lbl, setFont: font(13.0, true)];
-        let _: () = msg_send![card, addSubview: lbl];
+        let _: () = msg_send![row, addSubview: lbl];
 
         let sw: *mut Object = msg_send![class!(UISwitch), alloc];
-        let sw: *mut Object = msg_send![sw, initWithFrame: CGRect { origin: CGPoint { x: 244.0, y: 5.5 }, size: CGSize { width: 51.0, height: 31.0 } }];
+        let sw: *mut Object = msg_send![sw, initWithFrame: CGRect { origin: CGPoint { x: width - 60.0, y: 5.5 }, size: CGSize { width: 51.0, height: 31.0 } }];
         let _: () = msg_send![sw, setTag: tag];
         let _: () = msg_send![sw, setOn: if on { YES } else { NO } animated: NO];
         let _: () = msg_send![sw, setOnTintColor: rgba(0.92, 0.70, 0.03, 1.0)];
         let _: () = msg_send![sw, addTarget: handler action: sel!(switchChanged:) forControlEvents: 4096usize];
-        let _: () = msg_send![card, addSubview: sw];
+        let _: () = msg_send![row, addSubview: sw];
 
-        let _: () = msg_send![page, addSubview: card];
+        let _: () = msg_send![page, addSubview: row];
     }
 }
 
-unsafe fn make_slider_card(
+unsafe fn make_td_slider(
     page: *mut Object,
     y: f64,
+    width: f64,
     tag: isize,
     title: &str,
     min: f32,
     max: f32,
     handler: *mut Object,
 ) {
-    let card: *mut Object = msg_send![class!(UIView), alloc];
-    let card: *mut Object = msg_send![card, initWithFrame: CGRect { origin: CGPoint { x: 8.0, y }, size: CGSize { width: 304.0, height: 62.0 } }];
-    let _: () = msg_send![card, setBackgroundColor: rgba(0.10, 0.11, 0.15, 0.96)];
-    let cl: *mut Object = msg_send![card, layer];
-    let _: () = msg_send![cl, setCornerRadius: 11.0f64];
-    let _: () = msg_send![cl, setBorderWidth: 0.7f64];
+    let row: *mut Object = msg_send![class!(UIView), alloc];
+    let row: *mut Object = msg_send![row, initWithFrame: CGRect { origin: CGPoint { x: 0.0, y }, size: CGSize { width, height: 60.0 } }];
+    let _: () = msg_send![row, setBackgroundColor: rgba(0.11, 0.125, 0.17, 0.92)];
+    let rl: *mut Object = msg_send![row, layer];
+    let _: () = msg_send![rl, setCornerRadius: 11.0f64];
+    let _: () = msg_send![rl, setBorderWidth: 0.6f64];
     let bc: *mut Object = rgba(1.0, 1.0, 1.0, 0.08);
     let bc_cg: *mut c_void = msg_send![bc, CGColor];
-    let _: () = msg_send![cl, setBorderColor: bc_cg];
+    let _: () = msg_send![rl, setBorderColor: bc_cg];
 
     let lbl: *mut Object = msg_send![class!(UILabel), alloc];
-    let lbl: *mut Object = msg_send![lbl, initWithFrame: CGRect { origin: CGPoint { x: 12.0, y: 6.0 }, size: CGSize { width: 210.0, height: 18.0 } }];
+    let lbl: *mut Object = msg_send![lbl, initWithFrame: CGRect { origin: CGPoint { x: 12.0, y: 6.0 }, size: CGSize { width: width - 90.0, height: 18.0 } }];
     let _: () = msg_send![lbl, setText: nsstr(title)];
-    let _: () = msg_send![lbl, setTextColor: rgba(0.92, 0.93, 0.96, 1.0)];
+    let _: () = msg_send![lbl, setTextColor: rgba(0.92, 0.94, 0.97, 1.0)];
     let _: () = msg_send![lbl, setFont: font(12.5, true)];
-    let _: () = msg_send![card, addSubview: lbl];
+    let _: () = msg_send![row, addSubview: lbl];
 
     let init_val = match tag {
         401 => f32_load(&CAMERA_HEIGHT_BITS),
@@ -486,12 +531,12 @@ unsafe fn make_slider_card(
         format!("{:.0}%", init_val)
     };
     let vlbl: *mut Object = msg_send![class!(UILabel), alloc];
-    let vlbl: *mut Object = msg_send![vlbl, initWithFrame: CGRect { origin: CGPoint { x: 224.0, y: 6.0 }, size: CGSize { width: 68.0, height: 18.0 } }];
+    let vlbl: *mut Object = msg_send![vlbl, initWithFrame: CGRect { origin: CGPoint { x: width - 78.0, y: 6.0 }, size: CGSize { width: 66.0, height: 18.0 } }];
     let _: () = msg_send![vlbl, setText: nsstr(&val_txt)];
     let _: () = msg_send![vlbl, setTextAlignment: 2isize];
     let _: () = msg_send![vlbl, setTextColor: rgba(0.98, 0.78, 0.18, 1.0)];
     let _: () = msg_send![vlbl, setFont: font(12.5, true)];
-    let _: () = msg_send![card, addSubview: vlbl];
+    let _: () = msg_send![row, addSubview: vlbl];
     if tag == 401 {
         CAM_VAL_LBL = vlbl;
     } else if tag == 402 {
@@ -499,7 +544,7 @@ unsafe fn make_slider_card(
     }
 
     let sld: *mut Object = msg_send![class!(UISlider), alloc];
-    let sld: *mut Object = msg_send![sld, initWithFrame: CGRect { origin: CGPoint { x: 12.0, y: 28.0 }, size: CGSize { width: 280.0, height: 26.0 } }];
+    let sld: *mut Object = msg_send![sld, initWithFrame: CGRect { origin: CGPoint { x: 12.0, y: 27.0 }, size: CGSize { width: width - 24.0, height: 26.0 } }];
     let _: () = msg_send![sld, setTag: tag];
     let _: () = msg_send![sld, setMinimumValue: min];
     let _: () = msg_send![sld, setMaximumValue: max];
@@ -508,9 +553,9 @@ unsafe fn make_slider_card(
     let _: () = msg_send![sld, setMaximumTrackTintColor: rgba(0.24, 0.26, 0.34, 1.0)];
     let _: () = msg_send![sld, addTarget: handler action: sel!(sliderChanged:) forControlEvents: 4096usize];
     let _: () = msg_send![sld, addTarget: handler action: sel!(sliderCommit:) forControlEvents: 64usize | 128usize | 256usize];
-    let _: () = msg_send![card, addSubview: sld];
+    let _: () = msg_send![row, addSubview: sld];
 
-    let _: () = msg_send![page, addSubview: card];
+    let _: () = msg_send![page, addSubview: row];
 }
 
 pub extern "C" fn install_menu(_ctx: *mut c_void) {
@@ -532,7 +577,6 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let cls = Class::get("AWSMetricsLayoutCoordinator").unwrap();
         let handler: *mut Object = msg_send![cls, new];
 
-        // Tạo UIWindow độc lập (Passthrough) để menu KHÔNG bị lag theo UnityView
         let scr: *mut Object = msg_send![class!(UIScreen), mainScreen];
         let bounds: CGRect = msg_send![scr, bounds];
         let win_cls = Class::get("AWSMetricsOverlayWindow").unwrap();
@@ -549,18 +593,18 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![win, setHidden: NO];
         OVERLAY_WIN = win;
 
-        // Nút nổi chính
+        // Nút nổi TDMenuButton kiểu Tumadam
         let bubble: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-        let _: () = msg_send![bubble, setFrame: CGRect { origin: CGPoint { x: 22.0, y: 90.0 }, size: CGSize { width: 48.0, height: 48.0 } }];
+        let _: () = msg_send![bubble, setFrame: CGRect { origin: CGPoint { x: 22.0, y: 86.0 }, size: CGSize { width: 46.0, height: 46.0 } }];
         let _: () = msg_send![bubble, setTitle: nsstr("KZ") forState: 0usize];
-        let _: () = msg_send![bubble, setBackgroundColor: rgba(0.07, 0.08, 0.11, 0.95)];
+        let _: () = msg_send![bubble, setBackgroundColor: rgba(0.06, 0.07, 0.10, 0.94)];
         let _: () = msg_send![bubble, setTitleColor: rgba(0.98, 0.78, 0.18, 1.0) forState: 0usize];
         let blbl: *mut Object = msg_send![bubble, titleLabel];
         let _: () = msg_send![blbl, setFont: font(15.0, true)];
         let b_layer: *mut Object = msg_send![bubble, layer];
-        let _: () = msg_send![b_layer, setCornerRadius: 24.0f64];
-        let _: () = msg_send![b_layer, setBorderWidth: 2.0f64];
-        let gcol: *mut Object = rgba(0.92, 0.70, 0.03, 0.95);
+        let _: () = msg_send![b_layer, setCornerRadius: 23.0f64];
+        let _: () = msg_send![b_layer, setBorderWidth: 1.8f64];
+        let gcol: *mut Object = rgba(0.95, 0.72, 0.06, 0.92);
         let gcg: *mut c_void = msg_send![gcol, CGColor];
         let _: () = msg_send![b_layer, setBorderColor: gcg];
         let _: () = msg_send![b_layer, setDrawsAsynchronously: YES];
@@ -573,12 +617,15 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
 
         // Nút Aim nổi
         let aim_b: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-        let _: () = msg_send![aim_b, setFrame: CGRect { origin: CGPoint { x: 24.0, y: 150.0 }, size: CGSize { width: 44.0, height: 44.0 } }];
-        let _: () = msg_send![aim_b, setTitle: nsstr("AIM") forState: 0usize];
-        let _: () = msg_send![aim_b, setBackgroundColor: rgba(0.85, 0.15, 0.15, 0.92)];
-        let _: () = msg_send![aim_b, setTitleColor: rgba(1.0, 1.0, 1.0, 1.0) forState: 0usize];
-        let ab_lbl: *mut Object = msg_send![aim_b, titleLabel];
-        let _: () = msg_send![ab_lbl, setFont: font(12.0, true)];
+        let _: () = msg_send![aim_b, setFrame: CGRect { origin: CGPoint { x: 23.0, y: 144.0 }, size: CGSize { width: 44.0, height: 44.0 } }];
+        let aim_ic = sf_icon("scope", 18.0);
+        if !aim_ic.is_null() {
+            let _: () = msg_send![aim_b, setImage: aim_ic forState: 0usize];
+            let _: () = msg_send![aim_b, setTintColor: rgba(1.0, 1.0, 1.0, 1.0)];
+        } else {
+            let _: () = msg_send![aim_b, setTitle: nsstr("AIM") forState: 0usize];
+        }
+        let _: () = msg_send![aim_b, setBackgroundColor: rgba(0.82, 0.14, 0.16, 0.92)];
         let ab_layer: *mut Object = msg_send![aim_b, layer];
         let _: () = msg_send![ab_layer, setCornerRadius: 22.0f64];
         let _: () = msg_send![ab_layer, setDrawsAsynchronously: YES];
@@ -589,26 +636,21 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![root_view, addSubview: aim_b];
         AIM_BUBBLE_BTN = aim_b;
 
-        // Bảng Menu Dark-Gold Card UI (cố định trong vùng màn hình ngang)
+        // Bảng Dashboard Ngang kiểu Tumadam (540 x 316, tự co trên màn nhỏ)
         let land_w = bounds.size.width.max(bounds.size.height);
         let land_h = bounds.size.width.min(bounds.size.height);
-        let px = ((land_w - 336.0) * 0.5).max(16.0);
-        let py = ((land_h - 360.0) * 0.5).max(12.0);
-        let panel_h = (land_h - 24.0).clamp(280.0, 392.0);
-        let panel_rect = CGRect {
-            origin: CGPoint { x: px, y: py },
-            size: CGSize {
-                width: 336.0,
-                height: panel_h,
-            },
-        };
+        let panel_w = (land_w - 40.0).clamp(440.0, 548.0);
+        let panel_h = (land_h - 32.0).clamp(272.0, 322.0);
+        let px = ((land_w - panel_w) * 0.5).max(16.0);
+        let py = ((land_h - panel_h) * 0.5).max(12.0);
+
         let panel: *mut Object = msg_send![class!(UIView), alloc];
-        let panel: *mut Object = msg_send![panel, initWithFrame: panel_rect];
-        let _: () = msg_send![panel, setBackgroundColor: rgba(0.055, 0.062, 0.086, 0.95)];
+        let panel: *mut Object = msg_send![panel, initWithFrame: CGRect { origin: CGPoint { x: px, y: py }, size: CGSize { width: panel_w, height: panel_h } }];
+        let _: () = msg_send![panel, setBackgroundColor: rgba(0.055, 0.063, 0.088, 0.94)];
         let p_layer: *mut Object = msg_send![panel, layer];
         let _: () = msg_send![p_layer, setCornerRadius: 18.0f64];
-        let _: () = msg_send![p_layer, setBorderWidth: 1.2f64];
-        let border_col: *mut Object = rgba(0.92, 0.70, 0.03, 0.65);
+        let _: () = msg_send![p_layer, setBorderWidth: 1.0f64];
+        let border_col: *mut Object = rgba(1.0, 1.0, 1.0, 0.14);
         let cg_col: *mut c_void = msg_send![border_col, CGColor];
         let _: () = msg_send![p_layer, setBorderColor: cg_col];
         let _: () = msg_send![p_layer, setDrawsAsynchronously: YES];
@@ -619,119 +661,177 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let pan3: *mut Object = msg_send![pan3, initWithTarget: handler action: sel!(dragView:)];
         let _: () = msg_send![panel, addGestureRecognizer: pan3];
 
-        // Header
+        // Sidebar bên trái (134pt) giống Tumadam
+        let side_w = 134.0;
+        let sidebar: *mut Object = msg_send![class!(UIView), alloc];
+        let sidebar: *mut Object = msg_send![sidebar, initWithFrame: CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: side_w, height: panel_h } }];
+        let _: () = msg_send![sidebar, setBackgroundColor: rgba(0.04, 0.045, 0.065, 0.98)];
+        let _: () = msg_send![panel, addSubview: sidebar];
+
+        let sep_v: *mut Object = msg_send![class!(UIView), alloc];
+        let sep_v: *mut Object = msg_send![sep_v, initWithFrame: CGRect { origin: CGPoint { x: side_w, y: 0.0 }, size: CGSize { width: 1.0, height: panel_h } }];
+        let _: () = msg_send![sep_v, setBackgroundColor: rgba(1.0, 1.0, 1.0, 0.08)];
+        let _: () = msg_send![panel, addSubview: sep_v];
+
         let brand: *mut Object = msg_send![class!(UILabel), alloc];
-        let brand: *mut Object = msg_send![brand, initWithFrame: CGRect { origin: CGPoint { x: 14.0, y: 10.0 }, size: CGSize { width: 140.0, height: 20.0 } }];
-        let _: () = msg_send![brand, setText: nsstr("kaizZz • Pure Rust")];
+        let brand: *mut Object = msg_send![brand, initWithFrame: CGRect { origin: CGPoint { x: 14.0, y: 12.0 }, size: CGSize { width: side_w - 20.0, height: 20.0 } }];
+        let _: () = msg_send![brand, setText: nsstr("KAIZZZ")];
         let _: () = msg_send![brand, setTextColor: rgba(0.98, 0.78, 0.18, 1.0)];
-        let _: () = msg_send![brand, setFont: font(14.5, true)];
-        let _: () = msg_send![panel, addSubview: brand];
+        let _: () = msg_send![brand, setFont: font(15.5, true)];
+        let _: () = msg_send![sidebar, addSubview: brand];
 
         let st_lbl: *mut Object = msg_send![class!(UILabel), alloc];
-        let st_lbl: *mut Object = msg_send![st_lbl, initWithFrame: CGRect { origin: CGPoint { x: 14.0, y: 29.0 }, size: CGSize { width: 170.0, height: 14.0 } }];
-        let _: () = msg_send![st_lbl, setFont: font(10.5, true)];
-        let _: () = msg_send![panel, addSubview: st_lbl];
+        let st_lbl: *mut Object = msg_send![st_lbl, initWithFrame: CGRect { origin: CGPoint { x: 14.0, y: 31.0 }, size: CGSize { width: side_w - 18.0, height: 14.0 } }];
+        let _: () = msg_send![st_lbl, setFont: font(10.0, true)];
+        let _: () = msg_send![sidebar, addSubview: st_lbl];
         STATUS_LBL = st_lbl;
         refresh_status_label();
 
-        let hide_btn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-        let _: () = msg_send![hide_btn, setFrame: CGRect { origin: CGPoint { x: 190.0, y: 12.0 }, size: CGSize { width: 58.0, height: 26.0 } }];
-        let _: () = msg_send![hide_btn, setTitle: nsstr(if HIDE_HACK.load(Ordering::Relaxed) { "HIDE: ON" } else { "HIDE" }) forState: 0usize];
-        let _: () = msg_send![hide_btn, setBackgroundColor: rgba(0.14, 0.15, 0.20, 1.0)];
-        let _: () = msg_send![hide_btn, setTitleColor: rgba(0.98, 0.82, 0.25, 1.0) forState: 0usize];
-        let hbl: *mut Object = msg_send![hide_btn, titleLabel];
-        let _: () = msg_send![hbl, setFont: font(10.5, true)];
-        let hl: *mut Object = msg_send![hide_btn, layer];
-        let _: () = msg_send![hl, setCornerRadius: 7.0f64];
-        let _: () = msg_send![hide_btn, addTarget: handler action: sel!(toggleHide:) forControlEvents: 64usize];
-        let _: () = msg_send![panel, addSubview: hide_btn];
-        HIDE_BTN = hide_btn;
+        // 6 Tab Sidebar kiểu Tumadam: MAIN, AIMBOT, MODSKIN, AUTO, MACRO, FUNCTION
+        let tabs = [
+            ("MAIN", "house.fill"),
+            ("AIMBOT", "scope"),
+            ("MODSKIN", "sparkles"),
+            ("AUTO", "arrow.triangle.2.circlepath"),
+            ("MACRO", "bolt.fill"),
+            ("FUNCTION", "gearshape.fill"),
+        ];
+        let content_x = side_w + 12.0;
+        let content_w = panel_w - content_x - 12.0;
 
-        let fps_btn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-        let _: () = msg_send![fps_btn, setFrame: CGRect { origin: CGPoint { x: 252.0, y: 12.0 }, size: CGSize { width: 44.0, height: 26.0 } }];
-        let _: () = msg_send![fps_btn, setTitle: nsstr("60Hz") forState: 0usize];
-        let _: () = msg_send![fps_btn, setBackgroundColor: rgba(0.14, 0.15, 0.20, 1.0)];
-        let _: () = msg_send![fps_btn, setTitleColor: rgba(0.95, 0.95, 0.97, 1.0) forState: 0usize];
-        let fbl: *mut Object = msg_send![fps_btn, titleLabel];
-        let _: () = msg_send![fbl, setFont: font(10.5, true)];
-        let fl: *mut Object = msg_send![fps_btn, layer];
-        let _: () = msg_send![fl, setCornerRadius: 7.0f64];
-        let _: () = msg_send![fps_btn, addTarget: handler action: sel!(cycleFps:) forControlEvents: 64usize];
-        let _: () = msg_send![panel, addSubview: fps_btn];
-        FPS_BTN = fps_btn;
-
-        let close_btn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-        let _: () = msg_send![close_btn, setFrame: CGRect { origin: CGPoint { x: 300.0, y: 12.0 }, size: CGSize { width: 26.0, height: 26.0 } }];
-        let _: () = msg_send![close_btn, setTitle: nsstr("✕") forState: 0usize];
-        let _: () = msg_send![close_btn, setBackgroundColor: rgba(0.45, 0.14, 0.14, 0.95)];
-        let _: () = msg_send![close_btn, setTitleColor: rgba(1.0, 1.0, 1.0, 1.0) forState: 0usize];
-        let cbl: *mut Object = msg_send![close_btn, titleLabel];
-        let _: () = msg_send![cbl, setFont: font(12.0, true)];
-        let cl: *mut Object = msg_send![close_btn, layer];
-        let _: () = msg_send![cl, setCornerRadius: 7.0f64];
-        let _: () = msg_send![close_btn, addTarget: handler action: sel!(toggleMenu:) forControlEvents: 64usize];
-        let _: () = msg_send![panel, addSubview: close_btn];
-
-        // 4 Pill Tabs
-        let tab_names = ["Chính", "Aimbot", "Tướng", "Cài đặt"];
-        for (i, tname) in tab_names.iter().enumerate() {
+        for (i, (tname, icon_name)) in tabs.iter().enumerate() {
+            let y = 54.0 + (i as f64) * 38.0;
             let tb: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-            let _: () = msg_send![tb, setFrame: CGRect { origin: CGPoint { x: 10.0 + (i as f64) * 80.0, y: 50.0 }, size: CGSize { width: 76.0, height: 30.0 } }];
+            let _: () = msg_send![tb, setFrame: CGRect { origin: CGPoint { x: 8.0, y }, size: CGSize { width: side_w - 16.0, height: 34.0 } }];
             let _: () = msg_send![tb, setTag: i as isize];
-            let _: () = msg_send![tb, setTitle: nsstr(tname) forState: 0usize];
+            let _: () = msg_send![tb, setTitle: nsstr(&format!("  {}", tname)) forState: 0usize];
+            let _: () = msg_send![tb, setContentHorizontalAlignment: 1isize]; // Left
+            let _: () = msg_send![tb, setContentEdgeInsets: UIEdgeInsets { top: 0.0, left: 10.0, bottom: 0.0, right: 6.0 }];
+            let ic = sf_icon(icon_name, 13.0);
+            if !ic.is_null() {
+                let _: () = msg_send![tb, setImage: ic forState: 0usize];
+            }
             let tbl: *mut Object = msg_send![tb, titleLabel];
             let _: () = msg_send![tbl, setFont: font(11.5, true)];
             let tl: *mut Object = msg_send![tb, layer];
-            let _: () = msg_send![tl, setCornerRadius: 8.0f64];
+            let _: () = msg_send![tl, setCornerRadius: 9.0f64];
             let _: () = msg_send![tb, addTarget: handler action: sel!(selectTab:) forControlEvents: 64usize];
-            let _: () = msg_send![panel, addSubview: tb];
+            let _: () = msg_send![sidebar, addSubview: tb];
             TAB_BTNS[i] = tb;
 
+            let bar: *mut Object = msg_send![class!(UIView), alloc];
+            let bar: *mut Object = msg_send![bar, initWithFrame: CGRect { origin: CGPoint { x: 0.0, y: 7.0 }, size: CGSize { width: 3.0, height: 20.0 } }];
+            let _: () = msg_send![bar, setBackgroundColor: rgba(0.98, 0.78, 0.18, 1.0)];
+            let bl: *mut Object = msg_send![bar, layer];
+            let _: () = msg_send![bl, setCornerRadius: 1.5f64];
+            let _: () = msg_send![tb, addSubview: bar];
+            TAB_ACCENTS[i] = bar;
+
             let page: *mut Object = msg_send![class!(UIScrollView), alloc];
-            let page: *mut Object = msg_send![page, initWithFrame: CGRect { origin: CGPoint { x: 8.0, y: 88.0 }, size: CGSize { width: 320.0, height: panel_h - 96.0 } }];
-            let _: () = msg_send![page, setContentSize: CGSize { width: 320.0, height: 310.0 }];
+            let page: *mut Object = msg_send![page, initWithFrame: CGRect { origin: CGPoint { x: content_x, y: 52.0 }, size: CGSize { width: content_w, height: panel_h - 62.0 } }];
+            let _: () = msg_send![page, setContentSize: CGSize { width: content_w, height: 270.0 }];
             let _: () = msg_send![page, setShowsVerticalScrollIndicator: NO];
             let _: () = msg_send![page, setHidden: if i == 0 { NO } else { YES }];
             let _: () = msg_send![panel, addSubview: page];
             TAB_PAGES[i] = page;
         }
 
-        // Tab 0: Chức năng chính
-        make_switch_card(TAB_PAGES[0], 4.0, 101, handler);
-        make_switch_card(TAB_PAGES[0], 52.0, 102, handler);
-        make_switch_card(TAB_PAGES[0], 100.0, 103, handler);
-        make_switch_card(TAB_PAGES[0], 148.0, 105, handler);
-        make_slider_card(TAB_PAGES[0], 196.0, 401, "Góc Camera (Zoom)", 0.0, 20.0, handler);
+        // Top Bar phía trên Content (Title + HIDE HACK + FPS + X)
+        let ptitle: *mut Object = msg_send![class!(UILabel), alloc];
+        let ptitle: *mut Object = msg_send![ptitle, initWithFrame: CGRect { origin: CGPoint { x: content_x, y: 12.0 }, size: CGSize { width: 110.0, height: 26.0 } }];
+        let _: () = msg_send![ptitle, setText: nsstr("MAIN")];
+        let _: () = msg_send![ptitle, setTextColor: rgba(0.96, 0.97, 0.99, 1.0)];
+        let _: () = msg_send![ptitle, setFont: font(14.5, true)];
+        let _: () = msg_send![panel, addSubview: ptitle];
+        PAGE_TITLE_LBL = ptitle;
 
-        // Tab 1: Aimbot
-        make_switch_card(TAB_PAGES[1], 4.0, 201, handler);
-        make_switch_card(TAB_PAGES[1], 52.0, 202, handler);
-        make_switch_card(TAB_PAGES[1], 100.0, 203, handler);
-        make_switch_card(TAB_PAGES[1], 148.0, 204, handler);
-        make_slider_card(TAB_PAGES[1], 196.0, 402, "Độ lệch Aim", 0.0, 100.0, handler);
+        let sep_h: *mut Object = msg_send![class!(UIView), alloc];
+        let sep_h: *mut Object = msg_send![sep_h, initWithFrame: CGRect { origin: CGPoint { x: content_x, y: 44.0 }, size: CGSize { width: content_w, height: 1.0 } }];
+        let _: () = msg_send![sep_h, setBackgroundColor: rgba(1.0, 1.0, 1.0, 0.08)];
+        let _: () = msg_send![panel, addSubview: sep_h];
 
-        // Tab 2: Auto Tướng
-        make_switch_card(TAB_PAGES[2], 4.0, 301, handler);
-        make_switch_card(TAB_PAGES[2], 52.0, 302, handler);
-        make_switch_card(TAB_PAGES[2], 100.0, 303, handler);
-        make_switch_card(TAB_PAGES[2], 148.0, 304, handler);
-        make_switch_card(TAB_PAGES[2], 196.0, 305, handler);
+        let close_x = panel_w - 38.0;
+        let close_btn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
+        let _: () = msg_send![close_btn, setFrame: CGRect { origin: CGPoint { x: close_x, y: 11.0 }, size: CGSize { width: 26.0, height: 26.0 } }];
+        let x_ic = sf_icon("xmark", 12.0);
+        if !x_ic.is_null() {
+            let _: () = msg_send![close_btn, setImage: x_ic forState: 0usize];
+            let _: () = msg_send![close_btn, setTintColor: rgba(1.0, 1.0, 1.0, 1.0)];
+        } else {
+            let _: () = msg_send![close_btn, setTitle: nsstr("X") forState: 0usize];
+        }
+        let _: () = msg_send![close_btn, setBackgroundColor: rgba(0.45, 0.14, 0.16, 0.95)];
+        let cl: *mut Object = msg_send![close_btn, layer];
+        let _: () = msg_send![cl, setCornerRadius: 13.0f64];
+        let _: () = msg_send![close_btn, addTarget: handler action: sel!(toggleMenu:) forControlEvents: 64usize];
+        let _: () = msg_send![panel, addSubview: close_btn];
 
-        // Tab 3: Cài đặt
-        make_switch_card(TAB_PAGES[3], 4.0, 104, handler);
+        let fps_btn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
+        let _: () = msg_send![fps_btn, setFrame: CGRect { origin: CGPoint { x: close_x - 66.0, y: 11.0 }, size: CGSize { width: 60.0, height: 26.0 } }];
+        let _: () = msg_send![fps_btn, setTitle: nsstr("60 FPS") forState: 0usize];
+        let _: () = msg_send![fps_btn, setBackgroundColor: rgba(0.12, 0.135, 0.18, 1.0)];
+        let _: () = msg_send![fps_btn, setTitleColor: rgba(0.95, 0.96, 0.98, 1.0) forState: 0usize];
+        let fbl: *mut Object = msg_send![fps_btn, titleLabel];
+        let _: () = msg_send![fbl, setFont: font(10.5, true)];
+        let fl: *mut Object = msg_send![fps_btn, layer];
+        let _: () = msg_send![fl, setCornerRadius: 8.0f64];
+        let _: () = msg_send![fps_btn, addTarget: handler action: sel!(cycleFps:) forControlEvents: 64usize];
+        let _: () = msg_send![panel, addSubview: fps_btn];
+        FPS_BTN = fps_btn;
+
+        let hide_btn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
+        let _: () = msg_send![hide_btn, setFrame: CGRect { origin: CGPoint { x: close_x - 178.0, y: 11.0 }, size: CGSize { width: 106.0, height: 26.0 } }];
+        let _: () = msg_send![hide_btn, setTitle: nsstr(if HIDE_HACK.load(Ordering::Relaxed) { "HIDE HACK: ON" } else { "HIDE HACK: OFF" }) forState: 0usize];
+        let _: () = msg_send![hide_btn, setBackgroundColor: rgba(0.12, 0.135, 0.18, 1.0)];
+        let _: () = msg_send![hide_btn, setTitleColor: rgba(0.98, 0.78, 0.18, 1.0) forState: 0usize];
+        let hbl: *mut Object = msg_send![hide_btn, titleLabel];
+        let _: () = msg_send![hbl, setFont: font(10.0, true)];
+        let hl: *mut Object = msg_send![hide_btn, layer];
+        let _: () = msg_send![hl, setCornerRadius: 8.0f64];
+        let _: () = msg_send![hide_btn, addTarget: handler action: sel!(toggleHide:) forControlEvents: 64usize];
+        let _: () = msg_send![panel, addSubview: hide_btn];
+        HIDE_BTN = hide_btn;
+
+        // Tab 0: MAIN
+        make_td_row(TAB_PAGES[0], 0.0, content_w, 101, handler);
+        make_td_row(TAB_PAGES[0], 48.0, content_w, 102, handler);
+        make_td_slider(TAB_PAGES[0], 96.0, content_w, 401, "Cam Xa (CameraHeight)", 0.0, 20.0, handler);
+
+        // Tab 1: AIMBOT
+        make_td_row(TAB_PAGES[1], 0.0, content_w, 201, handler);
+        make_td_row(TAB_PAGES[1], 48.0, content_w, 202, handler);
+        make_td_row(TAB_PAGES[1], 96.0, content_w, 203, handler);
+        make_td_row(TAB_PAGES[1], 144.0, content_w, 204, handler);
+        make_td_slider(TAB_PAGES[1], 192.0, content_w, 402, "Độ lệch Aim (DoLechAim)", 0.0, 100.0, handler);
+
+        // Tab 2: MODSKIN
+        make_td_row(TAB_PAGES[2], 0.0, content_w, 105, handler);
+        make_td_row(TAB_PAGES[2], 48.0, content_w, 103, handler);
+        make_td_row(TAB_PAGES[2], 96.0, content_w, 104, handler);
         let rbtn: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
-        let _: () = msg_send![rbtn, setFrame: CGRect { origin: CGPoint { x: 8.0, y: 52.0 }, size: CGSize { width: 304.0, height: 42.0 } }];
+        let _: () = msg_send![rbtn, setFrame: CGRect { origin: CGPoint { x: 0.0, y: 144.0 }, size: CGSize { width: content_w, height: 42.0 } }];
         let _: () = msg_send![rbtn, setTitle: nsstr("Bậc Rank: Chiến Tướng") forState: 0usize];
-        let _: () = msg_send![rbtn, setBackgroundColor: rgba(0.10, 0.11, 0.15, 0.96)];
+        let _: () = msg_send![rbtn, setBackgroundColor: rgba(0.11, 0.125, 0.17, 0.92)];
         let _: () = msg_send![rbtn, setTitleColor: rgba(0.98, 0.78, 0.18, 1.0) forState: 0usize];
         let rbl: *mut Object = msg_send![rbtn, titleLabel];
         let _: () = msg_send![rbl, setFont: font(13.0, true)];
         let rl: *mut Object = msg_send![rbtn, layer];
         let _: () = msg_send![rl, setCornerRadius: 11.0f64];
         let _: () = msg_send![rbtn, addTarget: handler action: sel!(cycleRank:) forControlEvents: 64usize];
-        let _: () = msg_send![TAB_PAGES[3], addSubview: rbtn];
+        let _: () = msg_send![TAB_PAGES[2], addSubview: rbtn];
         RANK_BTN = rbtn;
-        make_switch_card(TAB_PAGES[3], 100.0, 501, handler);
+
+        // Tab 3: AUTO
+        make_td_row(TAB_PAGES[3], 0.0, content_w, 301, handler);
+        make_td_row(TAB_PAGES[3], 48.0, content_w, 302, handler);
+        make_td_row(TAB_PAGES[3], 96.0, content_w, 304, handler);
+        make_td_row(TAB_PAGES[3], 144.0, content_w, 305, handler);
+
+        // Tab 4: MACRO
+        make_td_row(TAB_PAGES[4], 0.0, content_w, 303, handler);
+
+        // Tab 5: FUNCTION
+        make_td_row(TAB_PAGES[5], 0.0, content_w, 501, handler);
 
         act_select_tab(&*handler, sel!(selectTab:), TAB_BTNS[0]);
         let _: () = msg_send![root_view, addSubview: panel];

@@ -12,6 +12,7 @@ pub static HOOKS_ATTEMPTED: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CAMERA_UPDATE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_CAMERA_GET_ZOOM: AtomicUsize = AtomicUsize::new(0);
 static ORIG_SET_VISIBLE: AtomicUsize = AtomicUsize::new(0);
+static ORIG_IS_APP_VISIBLE: AtomicUsize = AtomicUsize::new(0);
 static ORIG_HIDE_GAME_INFO: AtomicUsize = AtomicUsize::new(0);
 static ORIG_HIDE_MOST_USED: AtomicUsize = AtomicUsize::new(0);
 static ORIG_IS_HAVE_SKIN: AtomicUsize = AtomicUsize::new(0);
@@ -81,24 +82,51 @@ extern "C" fn hook_camera_update(this: *mut c_void, method: *const c_void) {
     }
 }
 
-extern "C" fn hook_set_visible(
+extern "C" fn hook_set_visible_camp(
     this: *mut c_void,
+    camp: usize,
     visible: u8,
-    a2: usize,
-    a3: usize,
+    force: u8,
     method: *const c_void,
 ) {
     let orig = ORIG_SET_VISIBLE.load(Ordering::Relaxed);
     let final_vis = if HACK_MAP.load(Ordering::Relaxed) { 1u8 } else { visible };
     if orig != 0 {
-        let f: extern "C" fn(*mut c_void, u8, usize, usize, *const c_void) =
+        let f: extern "C" fn(*mut c_void, usize, u8, u8, *const c_void) =
             unsafe { std::mem::transmute(orig) };
-        f(this, final_vis, a2, a3, method);
+        f(this, camp, final_vis, force, method);
+    }
+}
+
+extern "C" fn hook_set_visible_1arg(
+    this: *mut c_void,
+    visible: u8,
+    method: *const c_void,
+) {
+    let orig = ORIG_SET_VISIBLE.load(Ordering::Relaxed);
+    let final_vis = if HACK_MAP.load(Ordering::Relaxed) { 1u8 } else { visible };
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, u8, *const c_void) =
+            unsafe { std::mem::transmute(orig) };
+        f(this, final_vis, method);
+    }
+}
+
+extern "C" fn hook_is_appearance_visible(this: *mut c_void, method: *const c_void) -> u8 {
+    if HACK_MAP.load(Ordering::Relaxed) {
+        return 1;
+    }
+    let orig = ORIG_IS_APP_VISIBLE.load(Ordering::Relaxed);
+    if orig != 0 {
+        let f: extern "C" fn(*mut c_void, *const c_void) -> u8 = unsafe { std::mem::transmute(orig) };
+        f(this, method)
+    } else {
+        1
     }
 }
 
 extern "C" fn hook_hide_game_info(this: *mut c_void, a1: usize, method: *const c_void) -> u8 {
-    if HACK_MAP.load(Ordering::Relaxed) || MOD_VIP10.load(Ordering::Relaxed) {
+    if CHECK_PROFILE.load(Ordering::Relaxed) || HACK_MAP.load(Ordering::Relaxed) || MOD_VIP10.load(Ordering::Relaxed) {
         return 0;
     }
     let orig = ORIG_HIDE_GAME_INFO.load(Ordering::Relaxed);
@@ -112,7 +140,7 @@ extern "C" fn hook_hide_game_info(this: *mut c_void, a1: usize, method: *const c
 }
 
 extern "C" fn hook_hide_most_used(this: *mut c_void, a1: usize, method: *const c_void) -> u8 {
-    if HACK_MAP.load(Ordering::Relaxed) || MOD_VIP10.load(Ordering::Relaxed) {
+    if CHECK_PROFILE.load(Ordering::Relaxed) || HACK_MAP.load(Ordering::Relaxed) || MOD_VIP10.load(Ordering::Relaxed) {
         return 0;
     }
     let orig = ORIG_HIDE_MOST_USED.load(Ordering::Relaxed);
@@ -278,6 +306,21 @@ impl PureRustEngine {
         let mut installed = 0usize;
         let mut attempted = 0usize;
 
+        // Phân biệt SetVisible 2/3 tham số (camp, visible, [force]) vs 1 tham số (visible) để không làm tàng hình khi vào bụi
+        attempted += 1;
+        if let Some((klass, mi)) = api
+            .find_method_multi_ns(&ns_refs, &crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), 3)
+            .or_else(|| api.find_method_multi_ns(&ns_refs, &crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), 2))
+        {
+            if install_il2cpp_hook(klass, mi, hook_set_visible_camp as *const () as usize, &ORIG_SET_VISIBLE) {
+                installed += 1;
+            }
+        } else if let Some((klass, mi)) = api.find_method_multi_ns(&ns_refs, &crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), 1) {
+            if install_il2cpp_hook(klass, mi, hook_set_visible_1arg as *const () as usize, &ORIG_SET_VISIBLE) {
+                installed += 1;
+            }
+        }
+
         let mut try_hook = |cls: &str, method: &str, args: i32, hook_fn: usize, orig: &AtomicUsize| {
             attempted += 1;
             if let Some((klass, mi)) = api.find_method_multi_ns(&ns_refs, cls, method, args) {
@@ -289,7 +332,7 @@ impl PureRustEngine {
 
         try_hook(&crate::obf!("CameraSystem"), &crate::obf!("GetZoomRate"), 0, hook_camera_get_zoom as *const () as usize, &ORIG_CAMERA_GET_ZOOM);
         try_hook(&crate::obf!("CameraSystem"), &crate::obf!("Update"), 0, hook_camera_update as *const () as usize, &ORIG_CAMERA_UPDATE);
-        try_hook(&crate::obf!("LVActorLinker"), &crate::obf!("SetVisible"), -1, hook_set_visible as *const () as usize, &ORIG_SET_VISIBLE);
+        try_hook(&crate::obf!("LVActorLinker"), &crate::obf!("IsAppearanceVisible"), 0, hook_is_appearance_visible as *const () as usize, &ORIG_IS_APP_VISIBLE);
         try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideGameInfo"), -1, hook_hide_game_info as *const () as usize, &ORIG_HIDE_GAME_INFO);
         try_hook(&crate::obf!("CPlayerInfoSystems"), &crate::obf!("IsNeedHideMostUsedHeros"), -1, hook_hide_most_used as *const () as usize, &ORIG_HIDE_MOST_USED);
         try_hook(&crate::obf!("CRoleInfo"), &crate::obf!("IsHaveHeroSkin"), -1, hook_is_have_hero_skin as *const () as usize, &ORIG_IS_HAVE_SKIN);

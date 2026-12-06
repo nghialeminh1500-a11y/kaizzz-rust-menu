@@ -22,6 +22,7 @@ static mut RANK_BTN: *mut Object = std::ptr::null_mut();
 static mut STATUS_LBL: *mut Object = std::ptr::null_mut();
 static mut PAGE_TITLE_LBL: *mut Object = std::ptr::null_mut();
 static mut CAM_VAL_LBL: *mut Object = std::ptr::null_mut();
+static mut KHOANG_CACH_VAL_LBL: *mut Object = std::ptr::null_mut();
 static mut AIM_VAL_LBL: *mut Object = std::ptr::null_mut();
 static mut TAB_PAGES: [*mut Object; 6] = [std::ptr::null_mut(); 6];
 static mut TAB_BTNS: [*mut Object; 6] = [std::ptr::null_mut(); 6];
@@ -163,10 +164,18 @@ fn switch_meta(
 )> {
     match tag {
         101 => Some((&HACK_MAP, "HackMap", "Hack Map", "eye.fill")),
-        102 => Some((&COOLDOWN_SHOW, "TDCooldownStyle", "Hiện hồi chiêu địch", "timer")),
+        102 => Some((&COOLDOWN_SHOW, "showcd", "Hiện hồi chiêu địch", "timer")),
         103 => Some((&MOD_VIP10, "TDVip", "Mod VIP 10", "crown.fill")),
         104 => Some((&MOD_RANK, "TDRankEnabled", "Mod Rank", "rosette")),
         105 => Some((&MOD_SKIN, "ModSkin", "Mod Skin", "sparkles")),
+        106 => Some((&COOLDOWN_STYLE_2, "TDCooldownStyle", "Hồi chiêu Style 2", "clock.badge.checkmark")),
+        107 => Some((&ENEMY_HP, "EnemyHP", "Hiện máu địch", "heart.fill")),
+        108 => Some((&CHECK_PROFILE, "TDCheckProfile", "Check Profile ẩn", "person.crop.circle.badge.checkmark")),
+        109 => Some((&FAKE_NAME, "TDFakeNameEnabled", "Fake Name", "theatermasks.fill")),
+        110 => Some((&MOD_TOP, "TDTopEnabled", "Mod Top Hero", "trophy.fill")),
+        111 => Some((&MOD_KILL, "TDKillEnabled", "Mod Hiệu ứng Kill", "burst.fill")),
+        112 => Some((&MOD_BUTTON, "TDButtonEnabled", "Mod Nút bấm", "circle.grid.2x2.fill")),
+        113 => Some((&MOD_MINION, "TDMinionEnabled", "Mod Lính", "figure.walk")),
         201 => Some((&AIM_BUBBLE_VISIBLE, "TDAimVisible", "Hiện nút Aim nổi", "scope")),
         202 => Some((&AIM_SKILL_1, "AimSkill1", "Aim Skill 1", "1.circle.fill")),
         203 => Some((&AIM_SKILL_2, "AimSkill2", "Aim Skill 2", "2.circle.fill")),
@@ -176,7 +185,15 @@ fn switch_meta(
         303 => Some((&AUTO_EDRAS, "MER.Edras.Enabled", "Macro Edras", "flame.fill")),
         304 => Some((&ELANDOR_PREDICT, "MER438.elandor.predict", "Eland'orr Dự đoán", "location.north.fill")),
         305 => Some((&ELANDOR_CIRCLE, "MER438.elandor.circle", "Eland'orr Vòng bướm", "circle.dashed")),
+        306 => Some((&AUTO_TRUNG_TRI, "AutoTrungTri", "Auto Trừng Trị", "bolt.circle.fill")),
+        307 => Some((&TT_BUA, "TTBua", "Trừng Trị Bùa", "flame")),
+        308 => Some((&TT_BOSS, "TTBosst", "Trừng Trị Rồng/Caesar", "shield.lefthalf.filled")),
+        309 => Some((&AUTO_BOC_PHA, "AutoBocPha", "Auto Bộc Phá", "sparkles")),
+        310 => Some((&AUTO_BANG_SUONG, "AutoBangsuong", "Auto Băng Sương", "snowflake")),
+        311 => Some((&AUTO_EQUIP, "TDAutoEquipment", "Lên / Đổi đồ nhanh", "bag.fill")),
+        312 => Some((&FIX_3Y, "fix3y", "Fix 3Y", "hand.tap.fill")),
         501 => Some((&MUSIC_ENABLED, "Music.function.music", "Âm thanh Menu", "music.note")),
+        502 => Some((&CAPTURE_SHIELD, "TDCaptureShield", "Chống lộ khi quay", "eye.slash.fill")),
         _ => None,
     }
 }
@@ -360,6 +377,12 @@ extern "C" fn act_slider_changed(_this: &Object, _cmd: Sel, sender: *mut Object)
                     let _: () = msg_send![AIM_VAL_LBL, setText: nsstr(&format!("{:.0}%", val))];
                 }
             }
+            403 => {
+                f32_store(&KHOANG_CACH_BITS, val);
+                if !KHOANG_CACH_VAL_LBL.is_null() {
+                    let _: () = msg_send![KHOANG_CACH_VAL_LBL, setText: nsstr(&format!("{:.0}", val))];
+                }
+            }
             _ => {}
         }
     }
@@ -377,6 +400,10 @@ extern "C" fn act_slider_commit(_this: &Object, _cmd: Sel, sender: *mut Object) 
             402 => {
                 f32_store(&DO_LECH_AIM_BITS, val);
                 save_float("DoLechAim", val);
+            }
+            403 => {
+                f32_store(&KHOANG_CACH_BITS, val);
+                save_float("KhoangCach", val);
             }
             _ => {}
         }
@@ -523,12 +550,13 @@ unsafe fn make_td_slider(
     let init_val = match tag {
         401 => f32_load(&CAMERA_HEIGHT_BITS),
         402 => f32_load(&DO_LECH_AIM_BITS),
+        403 => f32_load(&KHOANG_CACH_BITS),
         _ => min,
     };
-    let val_txt = if tag == 401 {
-        format!("{:.2}x", 1.0 + (init_val / 20.0).clamp(0.0, 1.5))
-    } else {
-        format!("{:.0}%", init_val)
+    let val_txt = match tag {
+        401 => format!("{:.2}x", 1.0 + (init_val / 20.0).clamp(0.0, 1.5)),
+        403 => format!("{:.0}", init_val),
+        _ => format!("{:.0}%", init_val),
     };
     let vlbl: *mut Object = msg_send![class!(UILabel), alloc];
     let vlbl: *mut Object = msg_send![vlbl, initWithFrame: CGRect { origin: CGPoint { x: width - 78.0, y: 6.0 }, size: CGSize { width: 66.0, height: 18.0 } }];
@@ -541,6 +569,8 @@ unsafe fn make_td_slider(
         CAM_VAL_LBL = vlbl;
     } else if tag == 402 {
         AIM_VAL_LBL = vlbl;
+    } else if tag == 403 {
+        KHOANG_CACH_VAL_LBL = vlbl;
     }
 
     let sld: *mut Object = msg_send![class!(UISlider), alloc];
@@ -795,7 +825,13 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         // Tab 0: MAIN
         make_td_row(TAB_PAGES[0], 0.0, content_w, 101, handler);
         make_td_row(TAB_PAGES[0], 48.0, content_w, 102, handler);
-        make_td_slider(TAB_PAGES[0], 96.0, content_w, 401, "Cam Xa (CameraHeight)", 0.0, 20.0, handler);
+        make_td_row(TAB_PAGES[0], 96.0, content_w, 106, handler);
+        make_td_row(TAB_PAGES[0], 144.0, content_w, 107, handler);
+        make_td_row(TAB_PAGES[0], 192.0, content_w, 108, handler);
+        make_td_row(TAB_PAGES[0], 240.0, content_w, 109, handler);
+        make_td_slider(TAB_PAGES[0], 288.0, content_w, 401, "Cam Xa (CameraHeight)", 0.0, 20.0, handler);
+        make_td_slider(TAB_PAGES[0], 354.0, content_w, 403, "Khoảng cách (KhoangCach)", 0.0, 100.0, handler);
+        let _: () = msg_send![TAB_PAGES[0], setContentSize: CGSize { width: content_w, height: 430.0 }];
 
         // Tab 1: AIMBOT
         make_td_row(TAB_PAGES[1], 0.0, content_w, 201, handler);
@@ -803,6 +839,7 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         make_td_row(TAB_PAGES[1], 96.0, content_w, 203, handler);
         make_td_row(TAB_PAGES[1], 144.0, content_w, 204, handler);
         make_td_slider(TAB_PAGES[1], 192.0, content_w, 402, "Độ lệch Aim (DoLechAim)", 0.0, 100.0, handler);
+        let _: () = msg_send![TAB_PAGES[1], setContentSize: CGSize { width: content_w, height: 270.0 }];
 
         // Tab 2: MODSKIN
         make_td_row(TAB_PAGES[2], 0.0, content_w, 105, handler);
@@ -820,18 +857,32 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![rbtn, addTarget: handler action: sel!(cycleRank:) forControlEvents: 64usize];
         let _: () = msg_send![TAB_PAGES[2], addSubview: rbtn];
         RANK_BTN = rbtn;
+        make_td_row(TAB_PAGES[2], 192.0, content_w, 110, handler);
+        make_td_row(TAB_PAGES[2], 240.0, content_w, 111, handler);
+        make_td_row(TAB_PAGES[2], 288.0, content_w, 112, handler);
+        make_td_row(TAB_PAGES[2], 336.0, content_w, 113, handler);
+        let _: () = msg_send![TAB_PAGES[2], setContentSize: CGSize { width: content_w, height: 394.0 }];
 
         // Tab 3: AUTO
         make_td_row(TAB_PAGES[3], 0.0, content_w, 301, handler);
         make_td_row(TAB_PAGES[3], 48.0, content_w, 302, handler);
         make_td_row(TAB_PAGES[3], 96.0, content_w, 304, handler);
         make_td_row(TAB_PAGES[3], 144.0, content_w, 305, handler);
+        make_td_row(TAB_PAGES[3], 192.0, content_w, 306, handler);
+        make_td_row(TAB_PAGES[3], 240.0, content_w, 307, handler);
+        make_td_row(TAB_PAGES[3], 288.0, content_w, 308, handler);
+        make_td_row(TAB_PAGES[3], 336.0, content_w, 309, handler);
+        make_td_row(TAB_PAGES[3], 384.0, content_w, 310, handler);
+        make_td_row(TAB_PAGES[3], 432.0, content_w, 311, handler);
+        let _: () = msg_send![TAB_PAGES[3], setContentSize: CGSize { width: content_w, height: 490.0 }];
 
         // Tab 4: MACRO
         make_td_row(TAB_PAGES[4], 0.0, content_w, 303, handler);
+        make_td_row(TAB_PAGES[4], 48.0, content_w, 312, handler);
 
         // Tab 5: FUNCTION
         make_td_row(TAB_PAGES[5], 0.0, content_w, 501, handler);
+        make_td_row(TAB_PAGES[5], 48.0, content_w, 502, handler);
 
         act_select_tab(&*handler, sel!(selectTab:), TAB_BTNS[0]);
         let _: () = msg_send![root_view, addSubview: panel];

@@ -13,6 +13,7 @@ use crate::hook::INLINE_HOOKS_OK;
 use crate::state::*;
 
 static mut OVERLAY_WIN: *mut Object = std::ptr::null_mut();
+static mut SECURE_TF: *mut Object = std::ptr::null_mut();
 static mut BUBBLE_BTN: *mut Object = std::ptr::null_mut();
 static mut AIM_BUBBLE_BTN: *mut Object = std::ptr::null_mut();
 static mut PANEL_VIEW: *mut Object = std::ptr::null_mut();
@@ -354,6 +355,8 @@ extern "C" fn act_switch_changed(_this: &Object, _cmd: Sel, sender: *mut Object)
             save_bool(key, next);
             if tag == 201 && !AIM_BUBBLE_BTN.is_null() {
                 let _: () = msg_send![AIM_BUBBLE_BTN, setHidden: if next { NO } else { YES }];
+            } else if tag == 502 && !SECURE_TF.is_null() {
+                let _: () = msg_send![SECURE_TF, setSecureTextEntry: if next { YES } else { NO }];
             }
         }
     }
@@ -408,6 +411,10 @@ extern "C" fn act_slider_commit(_this: &Object, _cmd: Sel, sender: *mut Object) 
             _ => {}
         }
     }
+}
+
+extern "C" fn tf_should_begin_editing(_this: &Object, _cmd: Sel, _tf: *mut Object) -> BOOL {
+    NO
 }
 
 unsafe fn register_classes() {
@@ -473,6 +480,10 @@ unsafe fn register_classes() {
         decl.add_method(
             sel!(sliderCommit:),
             act_slider_commit as extern "C" fn(&Object, Sel, *mut Object),
+        );
+        decl.add_method(
+            sel!(textFieldShouldBeginEditing:),
+            tf_should_begin_editing as extern "C" fn(&Object, Sel, *mut Object) -> BOOL,
         );
         decl.register();
     });
@@ -623,6 +634,25 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let _: () = msg_send![win, setHidden: NO];
         OVERLAY_WIN = win;
 
+        // TDCaptureShield: UITextField secureTextEntry canvas ẩn menu khi quay/chụp màn hình
+        let tf: *mut Object = msg_send![class!(UITextField), alloc];
+        let tf: *mut Object = msg_send![tf, initWithFrame: bounds];
+        let _: () = msg_send![tf, setBackgroundColor: clear];
+        let _: () = msg_send![tf, setUserInteractionEnabled: YES];
+        let _: () = msg_send![tf, setDelegate: handler];
+        let _: () = msg_send![tf, setSecureTextEntry: if CAPTURE_SHIELD.load(Ordering::Relaxed) { YES } else { NO }];
+        let _: () = msg_send![root_view, addSubview: tf];
+        SECURE_TF = tf;
+        let tf_subs: *mut Object = msg_send![tf, subviews];
+        let tf_sub_cnt: usize = msg_send![tf_subs, count];
+        let ui_host: *mut Object = if tf_sub_cnt > 0 {
+            let first: *mut Object = msg_send![tf_subs, objectAtIndex: 0usize];
+            let _: () = msg_send![first, setUserInteractionEnabled: YES];
+            first
+        } else {
+            root_view
+        };
+
         // Nút nổi TDMenuButton kiểu Tumadam
         let bubble: *mut Object = msg_send![class!(UIButton), buttonWithType: 1isize];
         let _: () = msg_send![bubble, setFrame: CGRect { origin: CGPoint { x: 22.0, y: 86.0 }, size: CGSize { width: 46.0, height: 46.0 } }];
@@ -642,7 +672,7 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let pan1: *mut Object = msg_send![class!(UIPanGestureRecognizer), alloc];
         let pan1: *mut Object = msg_send![pan1, initWithTarget: handler action: sel!(dragView:)];
         let _: () = msg_send![bubble, addGestureRecognizer: pan1];
-        let _: () = msg_send![root_view, addSubview: bubble];
+        let _: () = msg_send![ui_host, addSubview: bubble];
         BUBBLE_BTN = bubble;
 
         // Nút Aim nổi
@@ -663,7 +693,7 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         let pan2: *mut Object = msg_send![class!(UIPanGestureRecognizer), alloc];
         let pan2: *mut Object = msg_send![pan2, initWithTarget: handler action: sel!(dragView:)];
         let _: () = msg_send![aim_b, addGestureRecognizer: pan2];
-        let _: () = msg_send![root_view, addSubview: aim_b];
+        let _: () = msg_send![ui_host, addSubview: aim_b];
         AIM_BUBBLE_BTN = aim_b;
 
         // Bảng Dashboard Ngang kiểu Tumadam (540 x 316, tự co trên màn nhỏ)
@@ -885,7 +915,7 @@ pub extern "C" fn install_menu(_ctx: *mut c_void) {
         make_td_row(TAB_PAGES[5], 48.0, content_w, 502, handler);
 
         act_select_tab(&*handler, sel!(selectTab:), TAB_BTNS[0]);
-        let _: () = msg_send![root_view, addSubview: panel];
+        let _: () = msg_send![ui_host, addSubview: panel];
         PANEL_VIEW = panel;
     }
 }
